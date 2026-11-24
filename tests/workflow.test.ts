@@ -80,6 +80,21 @@ test("shared workflow invariants", async (t) => {
       assert.equal(server.snapshot().revision, first.revision);
     },
   );
+  await t.test("a save sends only the rows it changed", () => {
+    const before = server.snapshot();
+    const customers = server.rowsOf(before.data, "customers");
+    const added = { id: randomUUID(), name: "Patch only", phone: "010 101 010" };
+    server.commit(owner, {
+      id: randomUUID(),
+      revision: before.revision,
+      ops: {
+        "choronai-customers-v1": { rows: { upsert: [added], remove: [] } },
+      },
+    });
+    const after = server.rowsOf(server.snapshot().data, "customers");
+    assert.equal(after.length, customers.length + 1);
+    assert.ok(after.some((row) => row.id === added.id));
+  });
   await t.test(
     "cashiers cannot approve adjustments or change owner configuration",
     () => {
@@ -375,28 +390,39 @@ test("shared workflow invariants", async (t) => {
     },
   );
   await t.test(
-    "conflicting work remains recoverable and does not overwrite another device",
+    "conflicting work is rebased onto the other device's data instead of being blocked",
     async () => {
-      commit({}); // another device advanced the server revision
+      const other = {
+        id: randomUUID(),
+        name: "Other device test",
+        phone: "077777777",
+      };
+      // Another device added its own row and advanced the server revision.
+      commit({
+        "choronai-customers-v1": [
+          ...server.rowsOf(server.snapshot().data, "customers"),
+          other,
+        ],
+      });
       collections.addRow("customers", {
         name: "Conflicting test",
         phone: "088888888",
       });
       await sync.flush();
+      const rows = server.rowsOf(server.snapshot().data, "customers");
+      // This device's row is replayed on top of the newer server data...
       assert.equal(
-        server
-          .rowsOf(server.snapshot().data, "customers")
-          .some((row) => row.name === "Conflicting test"),
-        false,
+        rows.some((row) => row.name === "Conflicting test"),
+        true,
       );
-      assert.match(sync.pendingBackup(), /Conflicting test/);
-      await sync.resolveFromServer();
+      // ...without dropping the row the other device saved meanwhile.
       assert.equal(
-        collections
-          .getRows("customers")
-          .some((row) => row.name === "Conflicting test"),
-        false,
+        rows.some((row) => row.id === other.id),
+        true,
       );
+      // The rebased commit went through, so nothing stays queued.
+      assert.doesNotMatch(sync.pendingBackup(), /Conflicting test/);
+      assert.equal(sync.pendingItems().length, 0);
     },
   );
   sync.disconnectWorkspace();

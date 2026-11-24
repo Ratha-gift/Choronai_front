@@ -12,7 +12,6 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "next": "latest",
     "react": "latest",
     "react-dom": "latest"
   },
@@ -20,6 +19,8 @@
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
+    "eslint-config-next": "^16.4.6",
+    "next": "^16.4.6",
     "prettier": "^3.9.10",
     "tsx": "^4.23.15",
     "typescript": "latest"

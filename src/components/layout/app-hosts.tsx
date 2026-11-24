@@ -30,12 +30,19 @@ export function AppHosts() {
       markHydrated();
     };
     initialization ??= initialize();
-    const timer = setInterval(() => void refreshWorkspace(), 15_000);
+    // A hidden tab polls nothing: it refreshes once as soon as it is shown
+    // again, so the data is never older than one interval when it matters.
+    const tick = () => {
+      if (!document.hidden) void refreshWorkspace();
+    };
+    const timer = setInterval(tick, 15_000);
     const online = () => void refreshWorkspace();
     window.addEventListener("online", online);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(timer);
       window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, []);
   useEffect(() => {

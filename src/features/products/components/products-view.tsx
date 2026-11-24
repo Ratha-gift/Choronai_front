@@ -37,6 +37,13 @@ export function ProductsView() {
   const warehouse = own ?? picked;
   const warehouses = useCollection("warehouses").rows;
   const inWarehouse = useWarehouseStock(warehouse);
+  // The warehouse's price group overrides the product price, like the POS.
+  const priceGroup = String(
+    warehouses.find((row) => String(row.name) === warehouse)?.priceGroup ?? "",
+  );
+  const sellingPrice = (product: Product) =>
+    (product.prices ?? []).find((row) => row.group === priceGroup)?.price ||
+    product.price;
   const quantity = (product: Product) =>
     inWarehouse ? (inWarehouse.get(product.id) ?? 0) : productStock(product);
 
@@ -77,15 +84,17 @@ export function ProductsView() {
       type: "money",
       // While a promotion is live, show the promo price with the normal
       // price struck through, matching the POS screen.
-      render: (product) =>
-        promotionActive(product) ? (
+      render: (product) => {
+        const price = sellingPrice(product);
+        return promotionActive(product) ? (
           <>
-            <s className="muted">{formatMoney(product.price)}</s>{" "}
-            {formatMoney(activePrice(product))}
+            <s className="muted">{formatMoney(price)}</s>{" "}
+            {formatMoney(activePrice({ price, promotion: product.promotion }))}
           </>
         ) : (
-          formatMoney(product.price)
-        ),
+          formatMoney(price)
+        );
+      },
     },
     {
       key: "quantity",
@@ -128,7 +137,7 @@ export function ProductsView() {
                   product.category,
                   productUnit(product),
                   can("products.cost") ? productCost(product) : "",
-                  product.price,
+                  sellingPrice(product),
                   quantity(product),
                   product.alertQuantity ?? 0,
                 ]),

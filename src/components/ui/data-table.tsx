@@ -103,7 +103,7 @@ function display<T>(column: Column<T>, row: T): ReactNode {
       return (
         <div className="product-thumb">
           {value ? (
-            <img src={String(value)} alt="" />
+            <img src={String(value)} alt="" loading="lazy" decoding="async" />
           ) : (
             <Icon name="image" size={14} />
           )}

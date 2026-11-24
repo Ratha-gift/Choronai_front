@@ -17,6 +17,14 @@ export type ComboItem = {
   price: number;
 };
 
+/** A product's selling price inside one price group (warehouse shops). */
+export type PriceGroupPrice = {
+  /** Price group name, as chosen on the warehouse. */
+  group: string;
+  /** Riel. */
+  price: number;
+};
+
 export type Product = {
   id: string;
   name: string;
@@ -50,6 +58,11 @@ export type Product = {
   suppliers?: ProductSupplier[];
   /** Combo products only: the products sold together. */
   comboItems?: ComboItem[];
+  /**
+   * Selling prices for shops by price group. A warehouse's price group picks
+   * the price its POS sells at; sales still go to the same shared data.
+   */
+  prices?: PriceGroupPrice[];
 };
 export type PriceChange = {
   id: string;

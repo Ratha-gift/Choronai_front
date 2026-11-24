@@ -1,5 +1,10 @@
 import type { Label } from "@/i18n";
 import { getRows } from "@/data/collections";
+import {
+  PERMISSIONS_KEY,
+  type GroupPermissionMap,
+} from "@/features/settings/permissions";
+import { readStored } from "@/lib/store";
 import { currentUsername, prepareUser, type UserError } from "@/lib/auth";
 
 const USER_ERRORS: Record<UserError, Label> = {
@@ -240,10 +245,29 @@ export const recordResources: ResourceDef[] = [
       }),
       // The branch the user works at; the POS sells for this branch.
       // Empty = all branches (the POS then uses its default branch).
+      // Group Permissions → Branch Access ticks limit the choices.
       field("branch", "Branch", "សាខា", {
         type: "select",
         emptyLabel: ["All branches", "គ្រប់សាខា"],
-        collection: { name: "branches", field: "name" },
+        collection: {
+          name: "branches",
+          field: "name",
+          filter: (row, values) => {
+            const group = getRows("userGroups").find(
+              (candidate) =>
+                String(candidate.description ?? "") === String(values.group ?? ""),
+            );
+            if (!group) return true;
+            const saved = readStored<GroupPermissionMap>(PERMISSIONS_KEY, {});
+            const ticks = Object.entries(saved[String(group.id)] ?? {})
+              .filter(
+                ([key, on]) =>
+                  on && key.startsWith("branches.") && key !== "branches.all",
+              )
+              .map(([key]) => key.slice("branches.".length));
+            return !ticks.length || ticks.includes(String(row.id));
+          },
+        },
       }),
       required("status", "Status", "ស្ថានភាព", {
         type: "select",

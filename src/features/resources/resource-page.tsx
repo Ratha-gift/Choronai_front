@@ -147,7 +147,7 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             ? [
                 {
                   icon: "eye" as const,
-                  label: t.details,
+                  label: def.detailsLabel ? l(def.detailsLabel) : t.details,
                   color: "info" as const,
                   onClick: () => setViewing(row),
                 },
@@ -182,7 +182,9 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             ? [
                 {
                   icon: "file" as const,
-                  label: `${noun} ${t.detailsSuffix}`,
+                  label: def.detailsLabel
+                    ? l(def.detailsLabel)
+                    : `${noun} ${t.detailsSuffix}`,
                   onClick: () => setViewing(row),
                 },
               ]
@@ -282,7 +284,11 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
           open
           size="lg"
           onClose={() => setViewing(null)}
-          title={`${noun} ${t.detailsSuffix}`}
+          title={
+            def.detailsTitle
+              ? def.detailsTitle(viewing, l)
+              : `${noun} ${t.detailsSuffix}`
+          }
           headerExtra={
             <button
               className="btn btn-default btn-xs header-print"
@@ -292,7 +298,9 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             </button>
           }
         >
-          <div className="print-area">{def.details(viewing)}</div>
+          <div className="print-area">
+            {def.details(viewing, { close: () => setViewing(null) })}
+          </div>
         </Modal>
       )}
     </>

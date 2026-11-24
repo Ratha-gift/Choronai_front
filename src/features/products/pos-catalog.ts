@@ -85,6 +85,12 @@ function toProduct(row: ApiProduct, warehouseId: string): Product {
     promotion: row.promotion && typeof row.promotion === "object"
       ? row.promotion as Product["promotion"]
       : null,
+    prices: Array.isArray(row.prices)
+      ? row.prices.map((item) => {
+          const price = item as Record<string, unknown>;
+          return { group: String(price.group ?? ""), price: number(price.price) };
+        }).filter((item) => item.group)
+      : [],
     customFields: Array.isArray(row.custom_fields) ? row.custom_fields.map(String) : [],
     comboItems: Array.isArray(row.combo_items)
       ? row.combo_items.map((item) => {

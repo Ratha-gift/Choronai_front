@@ -44,6 +44,7 @@ export const DEFAULT_PERMISSIONS: GroupPermissionMap = {
     ...crud("users", "view", "add", "edit"),
     "settings.view",
     "settings.pos",
+    "settings.mobile",
     "settings.categories",
     "settings.currencies",
     "settings.taxRates",
@@ -89,11 +90,13 @@ const PAGE_PERMISSIONS: [RegExp, string][] = [
   [/^sales\/returns/, "sales.returns"],
   [/^sales\/registers/, "sales.registers"],
   [/^sales\/member-cards/, "memberCards.view"],
+  [/^people\/customer-accounts/, "customers.view"],
   [/^people\/(customers|customer-vip)/, "customers.view"],
   [/^people\/suppliers/, "suppliers.view"],
   [/^people\/users/, "users.view"],
   [/^settings\/group-permissions/, "users.edit"],
   [/^settings\/system/, "settings.system"],
+  [/^settings\/mobile/, "settings.mobile"],
   [/^settings\/pos/, "settings.pos"],
   [/^settings\/categories/, "settings.categories"],
   [/^settings\/currencies/, "settings.currencies"],
@@ -157,6 +160,7 @@ const RESOURCE_ACCESS: [RegExp, Access][] = [
   ],
   [/^sales\/registers/, { add: [], edit: [], delete: [] }],
   [/^sales\/member-cards/, list("memberCards.edit", "memberCards")],
+  [/^people\/customer-accounts/, { add: [], edit: ["customers.edit"], delete: [] }],
   [/^people\/(customers|customer-vip)/, list("customers.edit", "customers")],
   [/^people\/suppliers/, list("suppliers.edit", "suppliers")],
   [/^people\/users/, actions("users")],
@@ -199,9 +203,25 @@ export function usePermissions() {
     const key = pagePermission(pageId);
     return !key || can(key);
   };
-  // Without "See all branches", the user works inside their own branch.
+  // Without "See all branches", the user works inside their own branch, or
+  // the first branch their group may use (Group Permissions → Branch Access).
   const ownBranch = String(me?.branch ?? "");
-  const branch = can("branches.all") || !ownBranch ? null : ownBranch;
+  const groupBranch = Object.entries(ticked)
+    .filter(
+      ([key, on]) =>
+        on && key.startsWith("branches.") && key !== "branches.all",
+    )
+    .map(([key]) =>
+      String(
+        branches.find((row) => String(row.id) === key.slice("branches.".length))
+          ?.name ?? "",
+      ),
+    )
+    .find(Boolean);
+  const branch =
+    can("branches.all") || !(ownBranch || groupBranch)
+      ? null
+      : ownBranch || (groupBranch as string);
   const warehouse = branch
     ? String(
         branches.find((row) => String(row.name) === branch)?.warehouse ?? "",
@@ -241,6 +261,12 @@ export function useMayManageGroup() {
     (!!group &&
       String(group.name ?? "").toLowerCase() !== "owner" &&
       Object.entries(saved[String(group.id)] ?? {}).every(
-        ([key, on]) => !on || can(key),
+        ([key, on]) =>
+          !on ||
+          can(key) ||
+          // "See all branches" lets a manager tick any branch, as on the server.
+          (key.startsWith("branches.") &&
+            key !== "branches.all" &&
+            can("branches.all")),
       ));
 }

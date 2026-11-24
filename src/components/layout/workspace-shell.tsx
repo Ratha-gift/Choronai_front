@@ -79,10 +79,15 @@ function useOpenRegisterMarker(pathname: string) {
         });
     };
 
-    let frame = 0;
+    // The register table re-renders as data arrives; scan every 200 ms at
+    // most instead of walking every row and cell on each mutation.
+    let timer = 0;
     const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(scan);
+      if (timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        scan();
+      }, 200);
     };
 
     scan();
@@ -94,7 +99,7 @@ function useOpenRegisterMarker(pathname: string) {
     });
 
     return () => {
-      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
       observer.disconnect();
       document
         .querySelectorAll(`.${REGISTER_MARK}`)

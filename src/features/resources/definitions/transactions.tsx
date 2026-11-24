@@ -253,8 +253,10 @@ export const transactionResources: ResourceDef[] = [
   {
     id: "sales/pos-sales",
     collection: "sales",
-
-  
+    // Only the Laravel API can remove a posted sale (it puts the stock, points
+    // and payments back). The local demo database refuses to delete sales, and
+    // the refused change then blocked every other save on that device.
+    canDelete: () => usesLaravel(),
     // Sales with a return are tinted pink, like open registers in Users.
     rowClassName: (row) => (Number(row.returned) > 0 ? "row-returned" : ""),
     // Footer breakdown: how many invoices have a return vs are simple.

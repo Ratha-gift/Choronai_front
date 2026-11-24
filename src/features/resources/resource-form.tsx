@@ -17,19 +17,24 @@ type Values = Record<string, string | number>;
 function FieldSelect({
   field,
   value,
+  values,
   onChange,
 }: {
   field: FieldDef;
   value: string | number;
+  values: Values;
   onChange: (value: string) => void;
 }) {
   const { l, t } = useLanguage();
   // Always call the hook; the result is ignored for static-only fields.
   const { rows } = useCollection(field.collection?.name ?? "units");
+  const offered = field.collection?.filter
+    ? rows.filter((row) => field.collection!.filter!(row, values))
+    : rows;
   const fromCollection = field.collection
     ? [
         ...new Map(
-          rows
+          offered
             .map((row): [string, SelectOption] | null => {
               const value = String(row[field.collection!.field] ?? "");
               const label = String(
@@ -165,10 +170,12 @@ function FieldImage({
 export function FieldControl({
   field,
   value,
+  values = {},
   onChange,
 }: {
   field: FieldDef;
   value: string | number;
+  values?: Values;
   onChange: (value: string | number) => void;
 }) {
   const { l } = useLanguage();
@@ -180,7 +187,12 @@ export function FieldControl({
   return (
     <Field label={l(field.label)} required={field.required} full={field.full}>
       {field.type === "select" ? (
-        <FieldSelect field={field} value={value} onChange={onChange} />
+        <FieldSelect
+          field={field}
+          value={value}
+          values={values}
+          onChange={onChange}
+        />
       ) : field.type === "image" ? (
         <FieldImage field={field} value={value} onChange={onChange} />
       ) : field.type === "password" ? (
@@ -261,6 +273,7 @@ export function ResourceForm({
             key={field.key}
             field={field}
             value={values[field.key]}
+            values={values}
             onChange={(value) =>
               setValues((old) => ({ ...old, [field.key]: value }))
             }

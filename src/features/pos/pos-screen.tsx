@@ -963,7 +963,12 @@ function PosScreen() {
                 <div key={line.productId} className="cart-line">
                   <span className="cart-thumb" aria-hidden="true">
                     {product?.image ? (
-                      <img src={product.image} alt="" />
+                      <img
+                        src={product.image}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
                     ) : (
                       line.name.trim().charAt(0).toUpperCase()
                     )}
@@ -1256,7 +1261,12 @@ function PosScreen() {
                   >
                     <span className="pos-card-image">
                       {product.image ? (
-                        <img src={product.image} alt="" />
+                        <img
+                          src={product.image}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        />
                       ) : (
                         <span className="pos-initial">
                           {product.name.trim().charAt(0).toUpperCase()}

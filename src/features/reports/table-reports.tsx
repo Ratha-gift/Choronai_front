@@ -21,7 +21,7 @@ import {
 } from "@/features/products/store";
 import { useLanguage, type Label } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatDate } from "@/lib/format";
+import { formatDate, toNumber } from "@/lib/format";
 import {
   useBranchTitle,
   usePermissions,
@@ -70,6 +70,18 @@ function ReportTable({
 }) {
   const { l, t } = useLanguage();
   const branchTitle = useBranchTitle();
+  const totals = columns.some((column) => column.total)
+    ? [
+        columns.map((column, index) => {
+          if (!column.total) return index === 0 ? t.total : "";
+          const sum = rows.reduce(
+            (total, row) => total + toNumber(cellValue(column, row)),
+            0,
+          );
+          return column.type === "money" ? Math.round(sum) : sum;
+        }),
+      ]
+    : [];
   return (
     <Box
       icon={icon}
@@ -92,6 +104,8 @@ function ReportTable({
                       : value;
                   }),
                 ),
+                // The table shows these totals; the file needs them too.
+                ...(rows.length > 1 ? totals : []),
               ]),
             ),
         },

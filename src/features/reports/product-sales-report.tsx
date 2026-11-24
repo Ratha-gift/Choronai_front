@@ -187,7 +187,36 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
         ? l(["Product Sales Report (Simple)", "របាយការណ៍លក់មុខទំនិញ (ធម្មតា)"])
         : l(["Product Sales Report", "របាយការណ៍លក់មុខទំនិញ"]);
 
-  const exportCsv = () =>
+  const exportCsv = () => {
+    const lineRow = (line: Line) => [
+      categoryLabel(line.category, language),
+      line.name,
+      line.code,
+      line.type,
+      line.subCategory,
+      line.sold,
+      line.unit,
+      line.sold ? Math.round(line.gross / line.sold) : 0,
+      Math.round(line.discount),
+      ...(showCost ? [Math.round(line.cost)] : []),
+      Math.round(net(line)),
+      ...(showCost ? [Math.round(profit(line))] : []),
+    ];
+    // Same totals as the table: one row per category, then the grand total.
+    const totalsRow = (rows: Line[], label: string) => [
+      label,
+      "",
+      "",
+      "",
+      "",
+      sum(rows, (x) => x.sold),
+      "",
+      Math.round(sum(rows, unitPrice)),
+      Math.round(sum(rows, (x) => x.discount)),
+      ...(showCost ? [Math.round(sum(rows, (x) => x.cost))] : []),
+      Math.round(sum(rows, net)),
+      ...(showCost ? [Math.round(sum(rows, profit))] : []),
+    ];
     downloadText(
       `${type ? `product-sales-${type}` : "product-sales"}.csv`,
       toCsv([
@@ -205,33 +234,30 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
           l(["Total Price", "តម្លៃលក់សរុប"]),
           ...(showCost ? [l(["Net Profit", "ប្រាក់ចំណេញសុទ្ធ"])] : []),
         ],
-        ...allRows.flatMap((line) => [
-          [
-            categoryLabel(line.category, language),
-            line.name,
-            line.code,
-            line.type,
-            line.subCategory,
-            line.sold,
-            line.unit,
-            line.sold ? Math.round(line.gross / line.sold) : 0,
-            Math.round(line.discount),
-            ...(showCost ? [Math.round(line.cost)] : []),
-            Math.round(net(line)),
-            ...(showCost ? [Math.round(profit(line))] : []),
-          ],
-          ...partsOf(line).map((part) => [
-            categoryLabel(line.category, language),
-            `  ${part.name}`,
-            part.code,
-            part.type,
-            part.subCategory,
-            part.sold,
-            part.unit,
+        ...groups.flatMap((group) => [
+          ...group.rows.flatMap((line) => [
+            lineRow(line),
+            ...partsOf(line).map((part) => [
+              categoryLabel(line.category, language),
+              `  ${part.name}`,
+              part.code,
+              part.type,
+              part.subCategory,
+              part.sold,
+              part.unit,
+            ]),
           ]),
+          totalsRow(
+            group.rows,
+            `${categoryLabel(group.category, language)} — ${l(["Total", "សរុប"])}`,
+          ),
         ]),
+        ...(groups.length > 0
+          ? [totalsRow(allRows, l(["Grand Total", "សរុបរួម"]))]
+          : []),
       ]),
     );
+  };
 
   const amounts = (rows: Line[]) => (
     <>

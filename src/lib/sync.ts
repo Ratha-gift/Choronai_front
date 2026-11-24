@@ -73,12 +73,19 @@ function replay(theirs: unknown, ops: Ops): unknown {
   }
   return ops.value;
 }
+/** The wire form of a commit: its patch, or the whole collections when the
+ *  change has no patch (the first import and older saved outboxes). */
+function payload(commit: Commit) {
+  if (!commit.ops) return commit;
+  return { id: commit.id, revision: commit.revision, ops: commit.ops };
+}
 const sharedKeys = new Set([
   ...Object.keys(SEED).map((name) => `choronai-${name}-v1`),
   "choronai-next-catalog-v1",
   "choronai-next-price-history-v1",
   "choronai-system-settings-v1",
   "choronai-pos-settings-v1",
+  "choronai-mobile-settings-v1",
   "choronai-permissions-v1",
   "choronai-logo-v1",
 ]);
@@ -186,7 +193,9 @@ export async function flush() {
       const response = await fetch("/api/workspace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(queue[0]),
+        // Only this commit's own rows (ops): sending whole collections made
+        // every save as heavy as the shop's entire history.
+        body: JSON.stringify(payload(queue[0])),
       });
       const result = await response.json().catch(() => ({}));
       // Server down or restarting (5xx): keep the work and retry later,

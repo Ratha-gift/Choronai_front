@@ -9,9 +9,15 @@ import {
   SYSTEM_SECTIONS,
   POS_SECTIONS,
 } from "@/features/settings/definitions";
+import { MOBILE_DEFAULTS } from "@/features/settings/mobile-defaults";
 
 type Data = Record<string, unknown>;
 type StoredRow = { id: string } & Record<string, unknown>;
+/** What one commit changed in one collection (see src/lib/sync.ts diff). */
+type Patch =
+  | { rows: { upsert: StoredRow[]; remove?: string[] } }
+  | { fields: Record<string, unknown>; removed?: string[] }
+  | { value: unknown };
 type Snapshot = { revision: number; initialized: boolean; data: Data };
 let instance: DatabaseSync | undefined;
 const key = (name: string) => `choronai-${name}-v1`;
@@ -36,6 +42,7 @@ export function database() {
   data["choronai-next-catalog-v1"] = SAMPLE_PRODUCTS;
   data["choronai-system-settings-v1"] = defaultsOf(SYSTEM_SECTIONS);
   data["choronai-pos-settings-v1"] = defaultsOf(POS_SECTIONS);
+  data["choronai-mobile-settings-v1"] = MOBILE_DEFAULTS;
   db.prepare("INSERT OR IGNORE INTO workspace VALUES (1,0,0,?)").run(
     JSON.stringify(data),
   );
@@ -162,6 +169,7 @@ const known = new Set([
   "choronai-next-price-history-v1",
   "choronai-system-settings-v1",
   "choronai-pos-settings-v1",
+  "choronai-mobile-settings-v1",
   "choronai-permissions-v1",
   "choronai-logo-v1",
 ]);
@@ -174,9 +182,69 @@ export function publicSnapshot(user: StoredRow) {
   return result;
 }
 
+/**
+ * The collections one commit writes. The browser sends only the rows it
+ * changed (ops), so saving does not upload the whole history; the first
+ * import and browsers with an older saved outbox still send collections.
+ */
+function patched(
+  current: Data,
+  body: { changes?: Data; ops?: Record<string, Patch> },
+): Data {
+  const { changes, ops } = body;
+  if (
+    changes !== undefined &&
+    (!changes || typeof changes !== "object" || Array.isArray(changes))
+  )
+    throw new Error("Invalid changes");
+  const result: Data = { ...(changes ?? {}) };
+  if (ops === undefined) return result;
+  if (!ops || typeof ops !== "object" || Array.isArray(ops))
+    throw new Error("Invalid changes");
+  for (const [storageKey, patch] of Object.entries(ops)) {
+    if (!known.has(storageKey)) throw new Error("Unknown storage key");
+    result[storageKey] = replayed(current[storageKey], patch);
+  }
+  return result;
+}
+
+/** Applies one collection's patch on top of the server's current rows. */
+function replayed(current: unknown, patch: Patch): unknown {
+  if ("rows" in patch) {
+    const remove = (patch.rows.remove ?? []).map(String);
+    const rows = (Array.isArray(current) ? current : []).filter(
+      (row) => !remove.includes(String((row as StoredRow).id)),
+    ) as StoredRow[];
+    for (const row of patch.rows.upsert ?? []) {
+      const at = rows.findIndex((item) => String(item.id) === String(row.id));
+      if (at >= 0) rows[at] = row;
+      else rows.push(row);
+    }
+    return rows;
+  }
+  if ("fields" in patch) {
+    const merged = {
+      ...(current && typeof current === "object" && !Array.isArray(current)
+        ? current
+        : {}),
+      ...(patch.fields ?? {}),
+    } as Record<string, unknown>;
+    (patch.removed ?? []).forEach((field) => delete merged[field]);
+    return merged;
+  }
+  if ("value" in patch) return patch.value;
+  throw new Error("Invalid changes");
+}
+
 export function commit(
   user: StoredRow,
-  body: { id: string; revision: number; changes: Data; bootstrap?: boolean },
+  body: {
+    id: string;
+    revision: number;
+    changes?: Data;
+    ops?: Record<string, Patch>;
+    bootstrap?: boolean;
+  },
 ) {
   const db = database();
   db.exec("BEGIN IMMEDIATE");
@@ -195,9 +263,7 @@ export function commit(
       throw new Error("Only the owner can initialize an empty database");
     if (!current.initialized && !body.bootstrap)
       throw new Error("Owner must initialize the database first");
-    const changes = body.changes;
-    if (!changes || typeof changes !== "object" || Array.isArray(changes))
-      throw new Error("Invalid changes");
+    const changes = patched(current.data, body);
     for (const [storageKey, value] of Object.entries(changes)) {
       if (!known.has(storageKey)) throw new Error("Unknown storage key");
       if (!isOwner(user)) {
@@ -545,7 +611,16 @@ export function commit(
       new Date().toISOString(),
       String(user.username),
       body.bootstrap ? "bootstrap" : "commit",
-      JSON.stringify(changes),
+      // Only what changed: storing the collections themselves made the file
+      // grow by the whole dataset on every save.
+      JSON.stringify({
+        keys: Object.keys(changes),
+        rows: Object.fromEntries(
+          Object.entries(changes)
+            .filter(([, value]) => Array.isArray(value))
+            .map(([name, value]) => [name, (value as unknown[]).length]),
+        ),
+      }),
     );
     db.prepare("INSERT INTO commits VALUES(?,?,?)").run(
       body.id,
