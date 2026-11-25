@@ -11,8 +11,9 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      {/* Browser extensions (e.g. ColorZilla) add attributes to <body>. */}
+    <html lang="en" suppressHydrationWarning>
+      {/* Browser extensions and Chrome iOS autofill add attributes
+          (__gcr...) to <html>/<body> before React hydrates. */}
       <body suppressHydrationWarning>
         {children}
         <AppHosts />
