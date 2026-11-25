@@ -329,11 +329,12 @@ export const transactionResources: ResourceDef[] = [
             },
           ]
         : []),
-      // The owner may re-cut any posted sale (the server reverses its stock and
-      // re-applies the edit, keeping the invoice number); everyone else corrects
-      // a posted sale with a return. A sale that already has a return is too
-      // tangled to re-cut, so it is left to Return Sale.
-      ...((isOwner() || (canPerform("sales.edit") && !usesLaravel())) &&
+      // The owner and admins with "Edit Sales" may re-cut any posted sale,
+      // including its date, reference, branch/warehouse and attached document;
+      // the server reverses the old stock/points, applies the edit, and logs
+      // every changed field. A sale that already has a return is too tangled
+      // to re-cut, so it is left to Return Sale.
+      ...((isOwner() || canPerform("sales.edit")) &&
       !(Number(row.returned) > 0)
         ? [
             {

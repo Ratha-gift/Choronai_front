@@ -507,7 +507,8 @@ export function TransactionForm({
         : {}),
       note: form.note,
       createdBy: currentUsername(),
-      ...(form.document ? { document: form.document } : {}),
+      // Always sent so clearing the box removes a saved document too.
+      document: form.document,
     };
     const movesStock = kind.stock !== 0 || kind.price === "none";
     if (existing) {
