@@ -33,6 +33,10 @@ const ERRORS: Record<Exclude<LoginResult, "ok">, Label> = {
     "This account is inactive. Ask the shop owner to activate it.",
     "គណនីនេះត្រូវបានបិទ។ សូមស្នើម្ចាស់ហាងឱ្យបើកវិញ។",
   ],
+  throttled: [
+    "Too many sign-in attempts. Wait a minute and try again.",
+    "ព្យាយាមចូលច្រើនដងពេក។ សូមរង់ចាំ ១ នាទីហើយព្យាយាមម្តងទៀត។",
+  ],
 };
 
 export function LoginScreen() {

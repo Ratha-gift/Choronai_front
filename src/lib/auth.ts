@@ -49,7 +49,12 @@ export const isOwner = () =>
   String(valid(readStored(SESSION_KEY, NO_SESSION))?.group).toLowerCase() ===
   "owner";
 
-export type LoginResult = "ok" | "invalid" | "inactive" | "unavailable";
+export type LoginResult =
+  | "ok"
+  | "invalid"
+  | "inactive"
+  | "throttled"
+  | "unavailable";
 
 export async function login(
   username: string,
@@ -74,6 +79,7 @@ export async function login(
     if (!apiResponse.ok) {
       await fetch("/api/session", { method: "DELETE" }).catch(() => {});
       if (apiResponse.status === 403) return "inactive";
+      if (apiResponse.status === 429) return "throttled";
       return apiResponse.status >= 500 ? "unavailable" : "invalid";
     }
     const { session } = await apiResponse.json();
