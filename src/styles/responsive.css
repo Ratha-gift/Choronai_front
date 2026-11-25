@@ -75,10 +75,18 @@
     padding: 10px;
     gap: 8px;
   }
+  /* Narrow cart: back to two rows so name and stepper stay readable. */
+  .cart-line {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "thumb info    remove"
+      "thumb stepper subtotal";
+    row-gap: 2px;
+  }
   .pos-actions .pos-btn {
     min-width: 78px;
-    min-height: 46px;
-    font-size: 14px;
+    min-height: 42px;
+    font-size: 13px;
   }
 }
 /* POS phones: reserve room for product cards and keep category chips usable. */
@@ -201,6 +209,83 @@
   .pos-clock,
   .pos-nav-btn span {
     display: none;
+  }
+}
+/* Short desktop screens (POS terminals and 768px laptops): compress the
+   order chrome so the current-order list keeps five or more lines visible. */
+@media (min-width: 901px) and (max-height: 860px) {
+  .pos {
+    grid-template-rows: 56px minmax(0, 1fr);
+  }
+  .pos-layout {
+    height: calc(100dvh - 56px);
+    padding: 8px;
+    gap: 8px;
+  }
+  .pos-logo {
+    height: 40px;
+    padding: 2px 8px;
+  }
+  .pos-logo img {
+    height: 34px;
+  }
+  .pos-order {
+    padding: 8px;
+    gap: 4px;
+  }
+  .pos-order .form-control,
+  .pos-order .pos-field-icon,
+  .pos-order .addon,
+  .pos-order .select-button {
+    min-height: 32px;
+  }
+  .pos-order .pos-field-icon,
+  .pos-order .addon,
+  .pos-order .select-button {
+    min-width: 32px;
+  }
+  .pos-scan input {
+    min-height: 32px;
+  }
+  .pos-cart-head {
+    font-size: 13px;
+  }
+  .pos-cart-head .pos-link {
+    min-height: 26px;
+    font-size: 12.5px;
+  }
+  .cart-line {
+    padding: 3px 6px;
+  }
+  .pos-summary {
+    gap: 0 14px;
+    font-size: 12px;
+  }
+  .pos-summary-column > div {
+    padding: 1px 0;
+  }
+  .pos-summary .pos-link {
+    min-height: 24px;
+    padding: 0;
+    font-size: 12px;
+  }
+  .pos-summary-edit input,
+  .pos-summary-edit select {
+    min-height: 26px;
+    font-size: 12px;
+  }
+  .pos-summary-edit input {
+    width: 68px;
+  }
+  .pos-payable {
+    padding: 4px 10px;
+  }
+  .pos-payable strong {
+    font-size: 18px;
+  }
+  .pos-actions .pos-btn {
+    min-height: 38px;
+    font-size: 12.5px;
   }
 }
 /* Back-office list tables on phones: tighter cells fit more columns at once,
