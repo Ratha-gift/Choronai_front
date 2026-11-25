@@ -8,7 +8,7 @@ import { NextResponse, type NextRequest } from "next/server";
  */
 const PUBLIC = /^\/(login|api\/|_next\/|brand\/|products\/|favicon|icon|apple-icon)/;
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   if (PUBLIC.test(pathname)) return NextResponse.next();
   if (
