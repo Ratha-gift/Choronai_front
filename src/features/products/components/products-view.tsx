@@ -86,10 +86,16 @@ export function ProductsView() {
       // price struck through, matching the POS screen.
       render: (product) => {
         const price = sellingPrice(product);
-        return promotionActive(product) ? (
+        return promotionActive(product, undefined, priceGroup) ? (
           <>
             <s className="muted">{formatMoney(price)}</s>{" "}
-            {formatMoney(activePrice({ price, promotion: product.promotion }))}
+            {formatMoney(
+              activePrice(
+                { price, promotion: product.promotion },
+                undefined,
+                priceGroup,
+              ),
+            )}
           </>
         ) : (
           formatMoney(price)

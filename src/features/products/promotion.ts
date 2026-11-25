@@ -9,17 +9,19 @@ function today(): string {
 
 /**
  * True when the product's promotion is live on `date` (YYYY-MM-DD, default
- * today). The promotion dates come from a date input, so they are already
- * YYYY-MM-DD and compare correctly as strings.
+ * today) for the given price group. A promotion tied to a group only applies
+ * when that is the group of the warehouse being sold from.
  */
 export function promotionActive(
   product: Pick<Product, "promotion">,
   date: string = today(),
+  priceGroup?: string,
 ): boolean {
   const promo = product.promotion;
   return (
     !!promo &&
     promo.price > 0 &&
+    (!promo.group || promo.group === priceGroup) &&
     (!promo.start || promo.start <= date) &&
     (!promo.end || promo.end >= date)
   );
@@ -32,8 +34,9 @@ export function promotionActive(
 export function activePrice(
   product: Pick<Product, "price" | "promotion">,
   date?: string,
+  priceGroup?: string,
 ): number {
-  return promotionActive(product, date)
+  return promotionActive(product, date, priceGroup)
     ? product.promotion!.price
     : product.price;
 }

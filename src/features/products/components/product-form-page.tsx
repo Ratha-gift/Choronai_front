@@ -80,6 +80,7 @@ function formFrom(product?: Product) {
     promoPrice: (product?.promotion?.price ?? "") as NumberOrBlank,
     promoStart: product?.promotion?.start ?? "",
     promoEnd: product?.promotion?.end ?? "",
+    promoGroup: product?.promotion?.group ?? "",
     trackAlert: (product?.alertQuantity ?? 0) > 0,
     alertQuantity: (product?.alertQuantity ?? "") as NumberOrBlank,
     openingStock: "" as NumberOrBlank,
@@ -143,6 +144,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
   const brands = useCollection("brands");
   const categories = useCollection("categories");
   const units = useCollection("units");
+  const priceGroups = useCollection("priceGroups");
   const suppliers = useCollection("suppliers");
   const [form, setForm] = useState(() => formFrom(existing));
   const [quickAdd, setQuickAdd] = useState<QuickAdd | null>(null);
@@ -307,6 +309,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                 price: toNumber(form.promoPrice),
                 start: form.promoStart,
                 end: form.promoEnd,
+                group: form.promoGroup || null,
               }
             : null,
         alertQuantity:
@@ -642,7 +645,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                   {l(["Promotion", "ប្រូម៉ូសិន"])}
                 </label>
                 {form.promotion && (
-                  <div className="sub-fields form-grid cols-3">
+                  <div className="sub-fields form-grid cols-2">
                     <Field
                       label={l(["Promotion Price", "តម្លៃប្រូម៉ូសិន"])}
                       required
@@ -653,6 +656,24 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                         required
                         onChange={(value) => set({ promoPrice: value })}
                       />
+                    </Field>
+                    <Field label={l(["Price Group", "ក្រុមតម្លៃ"])}>
+                      <NativeSelect
+                        className="form-control"
+                        value={form.promoGroup}
+                        onChange={(event) =>
+                          set({ promoGroup: event.target.value })
+                        }
+                      >
+                        <option value="">
+                          {l(["All price groups", "គ្រប់ក្រុមតម្លៃ"])}
+                        </option>
+                        {priceGroups.rows.map((row) => (
+                          <option key={row.id} value={String(row.name)}>
+                            {String(row.name)}
+                          </option>
+                        ))}
+                      </NativeSelect>
                     </Field>
                     <Field label={l(["Start Date", "ថ្ងៃចាប់ផ្ដើម"])} required>
                       <input

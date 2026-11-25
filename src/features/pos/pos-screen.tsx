@@ -188,6 +188,10 @@ function PosScreen() {
   const warehouseId = String(
     warehouses.rows.find((row) => row.name === warehouse)?.id ?? "",
   );
+  // Group-limited promotions only apply at warehouses in that price group.
+  const priceGroup = String(
+    warehouses.rows.find((row) => row.name === warehouse)?.priceGroup ?? "",
+  );
   // Products come from the database (Laravel) with an offline cache.
   const gridCatalog = usePosCatalog(
     gridFilter,
@@ -268,7 +272,7 @@ function PosScreen() {
       );
       return false;
     }
-    cart.add(product, quantity);
+    cart.add(product, quantity, priceGroup);
     return true;
   }
 
@@ -917,10 +921,14 @@ function PosScreen() {
                         }}
                       >
                         {product.sku} - {product.name}{" "}
-                        {promotionActive(product) ? (
+                        {promotionActive(product, undefined, priceGroup) ? (
                           <>
                             <s>{formatMoney(product.price)}</s>{" "}
-                            <b>{formatMoney(activePrice(product))}</b>
+                            <b>
+                              {formatMoney(
+                                activePrice(product, undefined, priceGroup),
+                              )}
+                            </b>
                           </>
                         ) : (
                           <b>{formatMoney(product.price)}</b>
@@ -1281,12 +1289,14 @@ function PosScreen() {
                     <span className="pos-card-info">
                       <span className="pos-card-name">{product.name}</span>
                       <span className="pos-card-price">
-                        {promotionActive(product) && (
+                        {promotionActive(product, undefined, priceGroup) && (
                           <s className="pos-card-old-price">
                             {formatMoney(product.price)}
                           </s>
                         )}{" "}
-                        {formatMoney(activePrice(product))}
+                        {formatMoney(
+                          activePrice(product, undefined, priceGroup),
+                        )}
                         {WEIGHT_UNITS.includes(productUnit(product))
                           ? `/${productUnit(product)}`
                           : ""}
@@ -1346,6 +1356,7 @@ function PosScreen() {
             product={selectedProduct}
             cart={cart}
             rate={rate}
+            priceGroup={priceGroup}
             onAdd={(quantity, productDiscount) => {
               if (!addLine(selectedProduct, quantity)) return false;
               cart.setProductDiscount(selectedProduct.id, productDiscount);
@@ -1733,11 +1744,14 @@ function ProductSalePanel({
   product,
   cart,
   rate,
+  priceGroup,
   onAdd,
 }: {
   product: Product | null;
   cart: ReturnType<typeof useCart>;
   rate: number;
+  /** Warehouse price group; group-limited promotions only apply here. */
+  priceGroup?: string;
   /** productDiscount: a percentage, or riel off this line. */
   onAdd: (
     quantity: number,
@@ -1768,7 +1782,7 @@ function ProductSalePanel({
   const [replaceOnNextKey, setReplaceOnNextKey] = useState(true);
   const unit = product ? productUnit(product) : "";
   const quantityValue = toNumber(quantity);
-  const unitPrice = product ? activePrice(product) : 0;
+  const unitPrice = product ? activePrice(product, undefined, priceGroup) : 0;
   const qty = Math.max(0, quantityValue);
   const typedDiscount = Math.max(0, toNumber(productDiscount));
   // The discount is taken off the original unit price, never off the small

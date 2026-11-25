@@ -50,7 +50,13 @@ export type Product = {
   purchaseUnit?: string;
   /** Extra charge added on top of the price (packaging ...), riel. */
   additional?: number;
-  promotion?: { price: number; start: string; end: string } | null;
+  /** Null/empty group = every price group. */
+  promotion?: {
+    price: number;
+    start: string;
+    end: string;
+    group?: string | null;
+  } | null;
   gallery?: string[];
   customFields?: string[];
   details?: string;
