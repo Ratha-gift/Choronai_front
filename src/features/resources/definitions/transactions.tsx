@@ -210,8 +210,14 @@ const salePaid = col("paid", "Paid", "បានបង់", "money", {
 });
 const saleBalance = col("balance", "Balance", "នៅខ្វះ", "money", {
   total: true,
+  // Returned goods cancel part of the debt, exactly like View Payments.
   value: (row) =>
-    Math.max(0, Number(row.grandTotal ?? 0) - Number(row.paid ?? 0)),
+    Math.max(
+      0,
+      Number(row.grandTotal ?? 0) -
+        Number(row.paid ?? 0) -
+        Number(row.returned ?? 0),
+    ),
 });
 const paymentStatus = col(
   "paymentStatus",

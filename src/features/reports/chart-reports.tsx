@@ -109,7 +109,7 @@ const REPORT_LINKS: {
 
 export function OverviewChart() {
   const { l } = useLanguage();
-  const { sales, stockReceives, stockValue } = useReportData();
+  const { sales, saleReturns, stockReceives, stockValue } = useReportData();
   const months = lastMonths(6);
   const sum = (records: typeof sales, key: string) =>
     records
@@ -147,7 +147,10 @@ export function OverviewChart() {
               {
                 label: l(["Sales", "ការលក់"]),
                 color: CHART_COLORS[0],
-                values: months.map((month) => sum(sales, month.key)),
+                // Net of refunds: returned goods are not revenue.
+                values: months.map(
+                  (month) => sum(sales, month.key) - sum(saleReturns, month.key),
+                ),
               },
               {
                 label: l(["Stock Receive", "ទទួលស្តុក"]),

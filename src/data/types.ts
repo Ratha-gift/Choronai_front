@@ -8,6 +8,8 @@ export type LineItem = {
   quantity: number;
   /** Unit cost for stock receive / issue, unit price for sales. Riel. */
   price: number;
+  /** The product's cost when the sale was made (snapshot for reports). */
+  cost?: number;
   productDiscount?: {
     /** Percentage when true, riel when false. */
     percent: boolean;

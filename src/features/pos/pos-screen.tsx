@@ -1655,7 +1655,7 @@ function AdjustModal({
             aria-label={`${title} (${symbol})`}
             value={draft.shipping / money.rate}
             onChange={(next) =>
-              setDraft({ ...draft, shipping: next * money.rate })
+              setDraft({ ...draft, shipping: Math.round(next * money.rate) })
             }
           />
           <span className="input-group-addon">{symbol}</span>
@@ -1688,7 +1688,7 @@ function AdjustModal({
                   ...draft,
                   discount: draft.discountPercent
                     ? Math.min(100, Math.max(0, next))
-                    : Math.max(0, next * money.rate),
+                    : Math.max(0, Math.round(next * money.rate)),
                 })
               }
             />

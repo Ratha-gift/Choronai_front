@@ -264,24 +264,24 @@ export function TransactionForm({
     setItems(source ? source.items.map((line) => ({ ...line })) : []);
   }
 
-  const total = items.reduce(
-    (sum, line) => sum + line.price * line.quantity,
-    0,
+  // Riel is stored whole: a percentage easily produces a decimal.
+  const total = Math.round(
+    items.reduce((sum, line) => sum + line.price * line.quantity, 0),
   );
   const rate = toNumber(
     taxRates.rows.find((row) => row.name === form.taxRate)?.rate,
   );
   const rateType = taxRates.rows.find((row) => row.name === form.taxRate)?.type;
   const charges = kind.price !== "none" && kind.charges !== false;
-  const discount = charges ? toNumber(form.discount) : 0;
+  const discount = charges ? Math.round(toNumber(form.discount)) : 0;
   const orderTax = !charges
     ? 0
     : form.taxRate === KEEP_TAX
-      ? toNumber(existing?.orderTax)
+      ? Math.round(toNumber(existing?.orderTax))
       : rateType === "Percentage"
-        ? ((total - discount) * rate) / 100
-        : rate;
-  const shipping = charges ? toNumber(form.shipping) : 0;
+        ? Math.round(((total - discount) * rate) / 100)
+        : Math.round(rate);
+  const shipping = charges ? Math.round(toNumber(form.shipping)) : 0;
   const grandTotal = Math.max(0, total - discount + orderTax + shipping);
   const totalQty = items.reduce((sum, line) => sum + line.quantity, 0);
 
@@ -457,7 +457,7 @@ export function TransactionForm({
       kind.payment === "keep"
         ? Math.min(toNumber(existing?.paid), grandTotal)
         : kind.payment
-          ? Math.min(toNumber(form.paid), grandTotal)
+          ? Math.round(Math.min(toNumber(form.paid), grandTotal))
           : 0;
     const record: Omit<Transaction, "id"> = {
       date: new Date(form.date).toISOString(),
@@ -1171,31 +1171,44 @@ export function TransactionForm({
                   </NativeSelect>
                 </Field>
                 <Field label={t.discount}>
-                  <NumberInput
-                    className="form-control"
-                    min="0"
-                    value={form.discount}
-                    onChange={(next) => set({ discount: next })}
-                  />
+                  <div className="input-group">
+                    <NumberInput
+                      className="form-control"
+                      min="0"
+                      value={toTyped(form.discount)}
+                      onChange={(next) => set({ discount: fromTyped(next) })}
+                    />
+                    <span className="input-group-addon">
+                      {currencySymbol()}
+                    </span>
+                  </div>
                 </Field>
                 <Field label={t.shipping}>
-                  <NumberInput
-                    className="form-control"
-                    min="0"
-                    value={form.shipping}
-                    onChange={(next) => set({ shipping: next })}
-                  />
+                  <div className="input-group">
+                    <NumberInput
+                      className="form-control"
+                      min="0"
+                      value={toTyped(form.shipping)}
+                      onChange={(next) => set({ shipping: fromTyped(next) })}
+                    />
+                    <span className="input-group-addon">
+                      {currencySymbol()}
+                    </span>
+                  </div>
                 </Field>
               </>
             )}
             {kind.payment === true && (
               <Field label={t.amountPaid} hint={formatMoney(grandTotal)}>
-                <NumberInput
-                  className="form-control"
-                  min="0"
-                  value={form.paid}
-                  onChange={(next) => set({ paid: next })}
-                />
+                <div className="input-group">
+                  <NumberInput
+                    className="form-control"
+                    min="0"
+                    value={toTyped(form.paid)}
+                    onChange={(next) => set({ paid: fromTyped(next) })}
+                  />
+                  <span className="input-group-addon">{currencySymbol()}</span>
+                </div>
               </Field>
             )}
             <Field label={t.note} full>

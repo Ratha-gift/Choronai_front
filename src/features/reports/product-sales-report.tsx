@@ -79,7 +79,7 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
   const { l, t, language } = useLanguage();
   const branchTitle = useBranchTitle();
   const { can, branch: ownBranch } = usePermissions();
-  const { sales, products } = useReportData();
+  const { sales, saleReturns, products } = useReportData();
   const branches = useCollection("branches").rows;
   const showCost = can("products.cost");
   const [formOpen, setFormOpen] = useState(false);
@@ -125,8 +125,39 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
         line.sold += item.quantity;
         line.gross += item.price * item.quantity;
         line.discount += lineDiscount(item);
-        line.cost += unitCost(product, byId) * item.quantity;
+        // The cost saved with the sale, not today's cost of the product.
+        line.cost += (item.cost || unitCost(product, byId)) * item.quantity;
         lines.set(item.productId, line);
+      }
+    }
+    // Returned goods cancel their quantity, money and cost.
+    for (const row of saleReturns) {
+      const day = String(row.date).slice(0, 10);
+      if (filters.from && day < filters.from) continue;
+      if (filters.to && day > filters.to) continue;
+      if (filters.branch && row.branch !== filters.branch) continue;
+      if (filters.cashier && row.createdBy !== filters.cashier) continue;
+      for (const item of row.items) {
+        const line = lines.get(item.productId);
+        if (!line) continue;
+        const returned = item.price * item.quantity;
+        const before = line.gross;
+        line.sold = Math.max(0, line.sold - item.quantity);
+        line.gross = Math.max(0, before - returned);
+        // A product discount belongs to the goods returned with it, or the
+        // line's net (gross − discount) would go past zero.
+        if (before > 0) {
+          line.discount = Math.max(
+            0,
+            line.discount - line.discount * Math.min(1, returned / before),
+          );
+        }
+        line.cost = Math.max(
+          0,
+          line.cost -
+            (item.cost || unitCost(byId.get(item.productId), byId)) *
+              item.quantity,
+        );
       }
     }
     const byCategory = new Map<string, Line[]>();
@@ -141,7 +172,7 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
         category,
         rows: rows.sort((a, b) => a.code.localeCompare(b.code)),
       }));
-  }, [sales, byId, type, filters]);
+  }, [sales, saleReturns, byId, type, filters]);
 
   const sum = (rows: Line[], pick: (line: Line) => number) =>
     rows.reduce((total, line) => total + pick(line), 0);

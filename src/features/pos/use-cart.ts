@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import type { LineItem } from "@/data/types";
 import { activePrice } from "@/features/products/promotion";
-import { productUnit } from "@/features/products/store";
+import { productCost, productUnit } from "@/features/products/store";
 import type { Product } from "@/features/products/types";
 import { toNumber } from "@/lib/format";
 import { useStored } from "@/lib/store";
@@ -73,6 +73,8 @@ export function useCart(cashier: string) {
               unit: productUnit(product),
               quantity,
               price: activePrice(product, undefined, priceGroup),
+              // The cost of the day, so old reports keep their profit.
+              cost: productCost(product),
             },
           ],
     );
@@ -128,37 +130,42 @@ export function useCart(cashier: string) {
   };
 
   const totals = useMemo(() => {
-    const total = items.reduce(
-      (sum, line) => sum + line.price * line.quantity,
-      0,
+    // Money is stored in whole riel; a percentage easily gives 1,234.5.
+    const total = Math.round(
+      items.reduce((sum, line) => sum + line.price * line.quantity, 0),
     );
-    const productDiscount = items.reduce((sum, line) => {
-      const adjustment = productDiscounts[line.productId];
-      if (!adjustment) return sum;
-      const subtotal = line.price * line.quantity;
-      const amount = adjustment.percent
-        ? (subtotal * toNumber(adjustment.value)) / 100
-        : toNumber(adjustment.value);
-      return sum + Math.min(subtotal, Math.max(0, amount));
-    }, 0);
+    const productDiscount = Math.round(
+      items.reduce((sum, line) => {
+        const adjustment = productDiscounts[line.productId];
+        if (!adjustment) return sum;
+        const subtotal = line.price * line.quantity;
+        const amount = adjustment.percent
+          ? (subtotal * toNumber(adjustment.value)) / 100
+          : toNumber(adjustment.value);
+        return sum + Math.min(subtotal, Math.max(0, amount));
+      }, 0),
+    );
     const orderSubtotal = Math.max(0, total - productDiscount);
-    const orderDiscount = Math.min(
-      orderSubtotal,
-      Math.max(
-        0,
-        adjustments.discountPercent
-          ? (orderSubtotal * toNumber(adjustments.discount)) / 100
-          : toNumber(adjustments.discount),
+    const orderDiscount = Math.round(
+      Math.min(
+        orderSubtotal,
+        Math.max(
+          0,
+          adjustments.discountPercent
+            ? (orderSubtotal * toNumber(adjustments.discount)) / 100
+            : toNumber(adjustments.discount),
+        ),
       ),
     );
     const discount = productDiscount + orderDiscount;
     const taxable = Math.max(0, orderSubtotal - orderDiscount);
-    const orderTax = adjustments.taxPercent
-      ? (taxable * toNumber(adjustments.taxRate)) / 100
-      : toNumber(adjustments.taxRate);
-    const payable = Math.round(
-      taxable + orderTax + toNumber(adjustments.shipping),
+    const orderTax = Math.round(
+      adjustments.taxPercent
+        ? (taxable * toNumber(adjustments.taxRate)) / 100
+        : toNumber(adjustments.taxRate),
     );
+    const shipping = Math.round(toNumber(adjustments.shipping));
+    const payable = Math.max(0, taxable + orderTax + shipping);
     return {
       count: items.length,
       quantity: items.reduce((sum, line) => sum + line.quantity, 0),
@@ -167,7 +174,7 @@ export function useCart(cashier: string) {
       orderDiscount,
       discount,
       orderTax,
-      shipping: toNumber(adjustments.shipping),
+      shipping,
       payable,
     };
   }, [items, adjustments, productDiscounts]);
