@@ -283,7 +283,6 @@ export function TransactionForm({
         : Math.round(rate);
   const shipping = charges ? Math.round(toNumber(form.shipping)) : 0;
   const grandTotal = Math.max(0, total - discount + orderTax + shipping);
-  const totalQty = items.reduce((sum, line) => sum + line.quantity, 0);
 
   function save() {
     if (
@@ -616,6 +615,12 @@ export function TransactionForm({
       qoh(line.productId) +
         (line.type === "subtraction" ? -line.quantity : line.quantity),
     );
+  // An adjustment's lines hold the change, but the footer shows what the
+  // Quantity column shows: the counted stock.
+  const totalQty = items.reduce(
+    (sum, line) => sum + (isAdjust ? newQoh(line) : line.quantity),
+    0,
+  );
 
   if (recordId && !existing)
     return (
