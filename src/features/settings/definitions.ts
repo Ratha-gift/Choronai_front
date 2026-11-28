@@ -424,6 +424,10 @@ export const POS_SECTIONS: SettingSection[] = [
   {
     id: "config",
     legend: ["POS Configuration", "ការកំណត់ POS"],
+    note: [
+      "The POS PIN is asked from the sales staff before deleting an order. It is kept hashed; without a PIN, deleting an order is refused.",
+      "PIN POS ត្រូវបានសួរពីបុគ្គលិកលក់ មុនពេលលុបការកម្ម៉ង់។ រក្សាទុកជា hash។ បើគ្មាន PIN ការលុបត្រូវបដិសេធ។",
+    ],
     fields: [
       f("displayProducts", "Display Products", "ចំនួនទំនិញបង្ហាញ", 30),
       f("pinCode", "POS Pin Code (leave blank to keep)", "លេខកូដ POS (ទុកទទេ = រក្សាដដែល)", "", {

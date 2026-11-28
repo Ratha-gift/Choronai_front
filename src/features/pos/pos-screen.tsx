@@ -47,6 +47,7 @@ import {
   toNumber,
 } from "@/lib/format";
 import { useHydrated, useStored } from "@/lib/store";
+import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
 import { PaymentModal, type Payment } from "./payment-modal";
@@ -109,17 +110,58 @@ export function PosPage() {
 
 function PosScreen() {
   const { language, l, t } = useLanguage();
-  const [pos] = useSettings("pos");
-  // Removing items needs the POS PIN when one is set in POS Settings.
+  const [pos, setPos] = useSettings("pos");
+  // Deleting an order needs the shared POS PIN when one is set. Local/demo
+  // mode keeps a PBKDF2 hash; the Laravel server keeps the bcrypt hash and
+  // only says `hasPin`.
   const pin = String(pos.pinCode ?? "").trim();
+  const pinHash = String(pos.pinHash ?? "");
+  const pinSalt = String(pos.pinSalt ?? "");
+  const pinIterations = Number(pos.pinIterations) || 0;
+  // Older builds kept the PIN in clear on this device: replace it with a
+  // hash the first time the POS opens.
+  const pinUpgraded = useRef(false);
+  useEffect(() => {
+    if (pinUpgraded.current || !pin || pinHash) return;
+    pinUpgraded.current = true;
+    hashPin(pin)
+      .then((hashed) => {
+        try {
+          setPos({ ...pos, ...hashed, pinCode: "" });
+        } catch {
+          // Cannot write right now: keep the old value for this session.
+        }
+      })
+      .catch(() => {
+        // WebCrypto is unavailable (no HTTPS): remove the clear PIN so it is
+        // never kept, and deleting an order stays locked until a new PIN.
+        try {
+          setPos({ ...pos, pinCode: "" });
+        } catch {
+          // Same as above.
+        }
+      });
+  }, [pin, pinHash, pos, setPos]);
   const [pinRequest, setPinRequest] = useState<{
     reason: string;
     run: () => void;
   } | null>(null);
-  // With the Laravel server the PIN itself never reaches the browser (only
-  // hasPin); the PIN dialog then asks the server to check it.
-  const withPin = (reason: string, run: () => void) =>
-    pinRequired ? setPinRequest({ reason, run }) : run();
+  // A cashier without a PIN cannot delete an order at all: fail closed, as
+  // the shared PIN is the only lock on that action.
+  const withPin = (reason: string, run: () => void) => {
+    if (!pinRequired) {
+      if (isCashier)
+        notify(
+          l([
+            "Set a POS PIN in Settings first. Deleting an order is locked without one.",
+            "សូមកំណត់ PIN នៅក្នុងការកំណត់ជាមុន។ បើគ្មាន PIN មិនអាចលុបការកម្ម៉ង់បានទេ។",
+          ]),
+        );
+      else run();
+      return;
+    }
+    setPinRequest({ reason, run });
+  };
   const [system] = useSettings("system");
   const [logo] = useStored(LOGO_KEY, NO_LOGO);
   const { products } = useProducts();
@@ -137,7 +179,9 @@ function PosScreen() {
   );
   // Only the sale (cashier) group is asked for the PIN; managers and admins
   // remove items without it.
-  const pinRequired = isCashier && (Boolean(pin) || Boolean(pos.hasPin));
+  const pinRequired =
+    isCashier &&
+    (Boolean(pin) || Boolean(pinHash) || Boolean(pos.hasPin));
   const router = useRouter();
   const hydrated = useHydrated();
   const username = session?.username ?? "";
@@ -507,6 +551,12 @@ function PosScreen() {
     }
     const { totals } = cart;
     const date = new Date(payment.date).toISOString();
+    // The charge goes up to the 100 ៛ note, the change comes down to it; the
+    // server recomputes and stores both in the same way.
+    const charge = rielDue(totals.payable);
+    const changeBeforeRounding = Math.max(0, payment.tendered - charge);
+    const changeDue = rielChange(changeBeforeRounding);
+    const paid = Math.min(payment.paidRiel, charge);
     const reference = nextReference(
       // Each branch can number its invoices with its own prefix (INV8/...); a
       // per-device code keeps the number unique so two tills offline never pick
@@ -536,14 +586,19 @@ function PosScreen() {
         ? cart.adjustments.discount
         : undefined,
       shipping: totals.shipping,
-      grandTotal: totals.payable,
-      paid: payment.paidRiel,
+      totalBeforeRounding: totals.payable,
+      rounding: charge - totals.payable,
+      grandTotal: charge,
+      paid,
+      tendered: payment.tendered,
+      changeBeforeRounding,
+      changeDue,
       returned: 0,
-      balance: totals.payable - payment.paidRiel,
+      balance: charge - paid,
       paymentStatus:
-        payment.paidRiel >= totals.payable
+        paid >= charge
           ? "paid"
-          : payment.paidRiel > 0
+          : paid > 0
             ? "partial"
             : "due",
       status: "completed",
@@ -576,14 +631,14 @@ function PosScreen() {
     const spent = toNumber(system.customerSpent);
     const points =
       spent > 0
-        ? Math.floor(totals.payable / spent) * toNumber(system.customerPoints)
+        ? Math.floor(charge / spent) * toNumber(system.customerPoints)
         : 0;
     postPoints({
       eventId: `sale:${record.id}`,
       cardId: member?.id,
       customerId: String(record.customerId ?? ""),
       points,
-      spent: totals.payable,
+      spent: charge,
       kind: "earn",
       reference: record.reference,
     });
@@ -606,7 +661,7 @@ function PosScreen() {
     setPanel(null);
     notify(l(["Sale completed", "ការលក់បានបញ្ចប់"]));
     if (pos.afterSalePage !== "pos")
-      setReceipt({ ...record, paid: payment.tendered });
+      setReceipt(record);
     searchRef.current?.focus();
   }
 
@@ -1134,7 +1189,7 @@ function PosScreen() {
           <div className="pos-payable">
             <span>{t.totalPayable}</span>
             <div>
-              <strong>{formatMoney(cart.totals.payable)}</strong>
+              <strong>{formatMoney(rielDue(cart.totals.payable))}</strong>
             </div>
           </div>
           <div className="pos-actions">
@@ -1392,6 +1447,9 @@ function PosScreen() {
       {pinRequest && (
         <PinModal
           pin={pin}
+          pinHash={pinHash}
+          pinSalt={pinSalt}
+          pinIterations={pinIterations}
           reason={pinRequest.reason}
           onCancel={() => setPinRequest(null)}
           onSuccess={() => {
@@ -1404,7 +1462,7 @@ function PosScreen() {
         <PaymentModal
           open
           onClose={() => setPanel(null)}
-          payable={cart.totals.payable}
+          payable={rielDue(cart.totals.payable)}
           itemCount={cart.totals.count}
           rate={rate}
           defaultBranch={currentBranch}
@@ -1464,7 +1522,12 @@ function PosScreen() {
                         </button>
                         <button
                           className="btn btn-danger btn-xs"
-                          onClick={() => suspended.remove([row.id])}
+                          onClick={() =>
+                            withPin(
+                              `${t.delete}: ${String(row.customer || row.note || row.total)}`,
+                              () => suspended.remove([row.id]),
+                            )
+                          }
                         >
                           {t.delete}
                         </button>
@@ -1998,6 +2061,8 @@ export function Receipt({
         | "total"
         | "paymentMethod"
         | "payments"
+        | "tendered"
+        | "changeDue"
       >
     > & { pointsBalance?: number; pointsEarned?: number };
   onClose: () => void;
@@ -2043,13 +2108,12 @@ export function Receipt({
       window.clearTimeout(timer);
     };
   }, [autoPrint]);
-  const change = record.paid - record.grandTotal;
+  const rawChange = Math.max(0, record.paid - record.grandTotal);
   const paidInFull = record.paid >= record.grandTotal;
-  // Cash in riel goes by the 100 ៛ note: change is rounded down, and what was
-  // paid is rounded up the same way the Grand Total (KHR) is, so a full
-  // payment shows the same riel on both lines (not 34,600 vs 34,700).
-  const changeRiel = rielChange(Math.max(0, change));
-  const paidRiel = rielDue(record.paid);
+  // Cash in riel goes by the 100 ៛ note: the server records what was handed
+  // over and the rounded-down change; older sales fall back to paid − total.
+  const changeRiel = record.changeDue ?? rielChange(rawChange);
+  const tendered = record.tendered ?? record.paid + rawChange;
   const productDiscountAmount = (line: LineItem) => {
     const discount = line.productDiscount;
     if (!discount) return 0;
@@ -2293,12 +2357,12 @@ export function Receipt({
                     </div>
                     <div>
                       <span>{l(["Amount", "ចំនួន"])}</span>
-                      <b>{formatUsd(record.paid, rate)}</b>
-                      <small>{riel(paidRiel)}</small>
+                      <b>{formatUsd(tendered, rate)}</b>
+                      <small>{riel(tendered)}</small>
                     </div>
                     <div>
                       <span>{l(["Change", "ប្រាក់អាប់"])}</span>
-                      <b>{formatUsd(changeRiel > 0 ? change : 0, rate)}</b>
+                      <b>{formatUsd(changeRiel, rate)}</b>
                       <small>{riel(changeRiel)}</small>
                     </div>
                   </div>

@@ -101,7 +101,7 @@ export function ShopSettingsPage() {
     ["yes", "enable", "enabled", "true", true].includes(value as string)
       ? l(["Yes", "បាទ/ចាស"])
       : l(["No", "ទេ"]);
-  const hasPin = Boolean(pos.hasPin || pos.pinCode);
+  const hasPin = Boolean(pos.hasPin || pos.pinCode || pos.pinHash);
   const edit = (id: string) =>
     canOpen(id) ? (
       <Link className="shop-edit" href={`/${id}`}>

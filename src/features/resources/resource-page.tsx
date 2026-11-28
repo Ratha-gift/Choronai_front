@@ -12,6 +12,7 @@ import { useLanguage } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
 import { exportMoney, formatDate, moneyHeader } from "@/lib/format";
 import { useStored } from "@/lib/store";
+import { refreshWorkspace, usesLaravel } from "@/lib/sync";
 import { notify } from "@/lib/toast";
 import { ResourceForm, initialValues } from "./resource-form";
 import { usePermissions } from "@/features/settings/permissions";
@@ -268,10 +269,30 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
           submitLabel={`${editing === "new" ? t.addVerb : t.editVerb} ${noun}`}
           recordId={editing === "new" ? undefined : String(editing.id)}
           onClose={() => setEditing(null)}
-          onSave={(input) => {
+          onSave={async (input) => {
             const existing = editing === "new" ? undefined : editing;
+            // Accounts are written through the users API: the password stays
+            // out of the synced collections and the browser's saved outbox.
+            if (def.remoteSave && usesLaravel()) {
+              try {
+                const problem = await def.remoteSave(input, existing);
+                if (problem) return notify(l(problem), "error");
+              } catch {
+                return notify(
+                  l([
+                    "Could not reach the server. Check the connection and try again.",
+                    "មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេបានទេ។ សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
+                  ]),
+                  "error",
+                );
+              }
+              setEditing(null);
+              notify(editing === "new" ? t.added : t.saved);
+              void refreshWorkspace();
+              return;
+            }
             const prepared = def.prepare
-              ? def.prepare(input, existing)
+              ? await def.prepare(input, existing)
               : { values: input };
             if ("error" in prepared) return notify(l(prepared.error), "error");
             const { values } = prepared;

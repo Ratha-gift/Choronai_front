@@ -301,23 +301,33 @@ export function ResourceForm({
   columns?: 1 | 2 | 3;
   initial: Values;
   onClose: () => void;
-  onSave: (values: Values) => void;
+  onSave: (values: Values) => void | Promise<void>;
   submitLabel: string;
   /** When editing: shows the record's change log under the form. */
   recordId?: string;
 }) {
   const { t } = useLanguage();
   const [values, setValues] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const submit = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave(values);
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={title}
       intro={t.formIntro}
-      onSubmit={() => onSave(values)}
+      onSubmit={() => void submit()}
       size={columns === 3 ? "lg" : "md"}
       footer={
-        <button className="btn btn-primary" type="submit">
+        <button className="btn btn-primary" type="submit" disabled={saving}>
           {submitLabel}
         </button>
       }

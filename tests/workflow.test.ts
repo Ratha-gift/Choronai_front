@@ -51,6 +51,42 @@ test("shared workflow invariants", async (t) => {
       );
     },
   );
+  await t.test("sign-in upgrades an old SHA-256 password", () => {
+    const admin = server
+      .rowsOf(server.snapshot().data, "users")
+      .find((row) => row.username === "admin021")!;
+    assert.match(
+      String(admin.passwordHash),
+      /^pbkdf2\$200000\$[0-9a-f]{32}\$[0-9a-f]{64}$/,
+    );
+    // The salted hash verifies the same password on the next sign-in.
+    assert.ok(server.authenticate("admin021", "admin123", false));
+  });
+  await t.test("stored plaintext passwords are scrubbed", async () => {
+    const { stripPasswords } = await import("../src/lib/scrub");
+    const stored = {
+      queue: [
+        {
+          changes: {
+            "choronai-users-v1": [
+              {
+                id: "u1",
+                username: "srey",
+                password: "secret123",
+                passwordHash: "kept",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const { value, changed } = stripPasswords(stored);
+    assert.equal(changed, true);
+    const text = JSON.stringify(value);
+    assert.equal(text.includes("secret123"), false);
+    assert.equal(text.includes('"password"'), false);
+    assert.equal(text.includes("passwordHash"), true);
+  });
   await t.test("initialization is owner-only and happens once", () => {
     assert.throws(() =>
       server.commit(cashier, {

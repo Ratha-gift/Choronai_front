@@ -61,6 +61,12 @@ export type Transaction = Row & {
   /** Sale returns: fee kept from the refund. */
   surcharge?: number;
   grandTotal: number;
+  /** Cash goes by the 100 ៛ note: what the customer was charged and given back. */
+  totalBeforeRounding?: number;
+  rounding?: number;
+  tendered?: number;
+  changeBeforeRounding?: number;
+  changeDue?: number;
   paid: number;
   returned: number;
   balance: number;

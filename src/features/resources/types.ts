@@ -111,5 +111,17 @@ export type ResourceDef = {
   prepare?: (
     values: Record<string, unknown>,
     existing?: Row,
-  ) => { values: Record<string, unknown> } | { error: Label };
+  ) =>
+    | { values: Record<string, unknown> }
+    | { error: Label }
+    | Promise<{ values: Record<string, unknown> } | { error: Label }>;
+  /**
+   * Laravel mode only: save through a dedicated API endpoint instead of the
+   * synced collections (e.g. a password that must never be stored locally).
+   * Return a message to show and keep the form open.
+   */
+  remoteSave?: (
+    input: Record<string, unknown>,
+    existing?: Row,
+  ) => Promise<Label | void>;
 };

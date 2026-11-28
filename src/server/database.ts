@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, pbkdf2Sync, randomBytes, timingSafeEqual } from "node:crypto";
 import { SEED } from "@/data/seed";
 import { SAMPLE_PRODUCTS } from "@/features/products/data/sample-products";
 import {
@@ -24,6 +24,59 @@ const key = (name: string) => `choronai-${name}-v1`;
 export const COOKIE = "choronai_session";
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+
+/**
+ * Local/demo password hashing. New passwords are PBKDF2 with a random salt
+ * (`pbkdf2$rounds$salt$hash`); rows from older builds still carry one
+ * unsalted SHA-256, which is accepted once and replaced at the first sign-in.
+ */
+const PBKDF2_ROUNDS = 200_000;
+const legacyHash = (name: string, password: string) =>
+  createHash("sha256").update(`choronai:${name}:${password}`).digest("hex");
+const pbkdf2 = (password: string, salt: string, rounds: number, bytes = 32) =>
+  pbkdf2Sync(password, Buffer.from(salt, "hex"), rounds, bytes, "sha256").toString("hex");
+
+function passwordMatches(name: string, password: string, stored: string) {
+  if (!stored) return false;
+  if (stored.startsWith("pbkdf2$")) {
+    const [, rounds, salt, expected] = stored.split("$");
+    const iterations = Number(rounds);
+    if (!expected || !salt || !Number.isFinite(iterations) || iterations < 1000)
+      return false;
+    const actual = pbkdf2(password, salt, iterations, expected.length / 2);
+    return (
+      actual.length === expected.length &&
+      timingSafeEqual(Buffer.from(actual), Buffer.from(expected))
+    );
+  }
+  const actual = legacyHash(name, password);
+  return (
+    actual.length === stored.length &&
+    timingSafeEqual(Buffer.from(actual), Buffer.from(stored))
+  );
+}
+
+/** Replaces an old single SHA-256 password with a salted PBKDF2 one. */
+function upgradePassword(userId: string, password: string) {
+  const db = database();
+  const salt = randomBytes(16).toString("hex");
+  const value = `pbkdf2$${PBKDF2_ROUNDS}$${salt}$${pbkdf2(password, salt, PBKDF2_ROUNDS)}`;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare("SELECT data FROM workspace WHERE id=1").get()!;
+    const data = JSON.parse(String(row.data)) as Data;
+    data[key("users")] = rowsOf(data, "users").map((user) =>
+      user.id === userId ? { ...user, passwordHash: value } : user,
+    );
+    // Browsers notice the new revision and pull the updated row.
+    db.prepare(
+      "UPDATE workspace SET data=?, revision=revision+1 WHERE id=1",
+    ).run(JSON.stringify(data));
+    db.exec("COMMIT");
+  } catch {
+    db.exec("ROLLBACK");
+  }
+}
 
 export function database() {
   if (instance) return instance;
@@ -116,14 +169,11 @@ export function authenticate(
   const user = rowsOf(snapshot().data, "users").find(
     (row) => String(row.username).toLowerCase() === name,
   );
-  const actual = digest(`choronai:${name}:${password}`);
-  const expected = String(user?.passwordHash ?? "");
-  if (
-    !user ||
-    user.status !== "active" ||
-    expected.length !== actual.length ||
-    !timingSafeEqual(Buffer.from(expected), Buffer.from(actual))
-  ) {
+  const granted =
+    !!user &&
+    user.status === "active" &&
+    passwordMatches(name, password, String(user.passwordHash ?? ""));
+  if (!granted) {
     const failures = Number(attempt?.failures ?? 0) + 1;
     db.prepare("INSERT OR REPLACE INTO login_attempts VALUES (?,?,?)").run(
       name,
@@ -132,6 +182,8 @@ export function authenticate(
     );
     return null;
   }
+  if (!String(user.passwordHash).startsWith("pbkdf2$"))
+    upgradePassword(user.id, password);
   db.prepare("DELETE FROM login_attempts WHERE username=?").run(name);
   const token = randomBytes(32).toString("hex");
   const expiresAt = Date.now() + (remember ? 30 * 24 : 12) * 3_600_000;

@@ -3,15 +3,23 @@ import { useState } from "react";
 import { Icon } from "@/components/icons";
 import { Modal } from "@/components/ui/modal";
 import { useLanguage } from "@/i18n";
+import { checkPin } from "@/lib/pin";
 
-/** Asks for the POS PIN (POS Settings → POS Pin Code) before a protected action. */
+/** Asks for the shared POS PIN before deleting an order. */
 export function PinModal({
   pin,
+  pinHash,
+  pinSalt,
+  pinIterations,
   reason,
   onCancel,
   onSuccess,
 }: {
+  /** Legacy plain-text PIN saved in the browser before the hash upgrade. */
   pin: string;
+  pinHash: string;
+  pinSalt: string;
+  pinIterations: number;
   /** What the PIN unlocks, e.g. "Remove Fresh beef". */
   reason: string;
   onCancel: () => void;
@@ -24,11 +32,12 @@ export function PinModal({
   const [checking, setChecking] = useState(false);
 
   /**
-   * Local data keeps the PIN in POS Settings: compare here. With the Laravel
-   * server only a hash exists there: POST /pos/verify-pin (every try is
-   * logged, 5 wrong tries lock it for a minute).
+   * Local/demo mode keeps only a PBKDF2 hash in POS Settings: compare here.
+   * With the Laravel server the hash stays on the server: POST /pos/verify-pin
+   * (every try is logged, 5 wrong tries lock it for a minute).
    */
   async function check() {
+    if (pinHash) return checkPin(value, pinHash, pinSalt, pinIterations);
     if (pin) return value === pin;
     const response = await fetch("/api/backend/pos/verify-pin", {
       method: "POST",

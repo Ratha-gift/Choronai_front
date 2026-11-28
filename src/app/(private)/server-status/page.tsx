@@ -89,7 +89,7 @@ function stripSecrets(value: unknown): unknown {
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([field]) => !/password/i.test(field))
+        .filter(([field]) => !/password|pin/i.test(field))
         .map(([field, nested]) => [field, stripSecrets(nested)]),
     );
   return value;

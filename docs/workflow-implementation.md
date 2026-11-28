@@ -19,7 +19,10 @@ The database is created lazily at `.data/choronai.sqlite`. Override it with `CHO
 
 ## First sign-in and migration
 
-1. Start the server and sign in as the seeded owner `admin021` / `admin123` for initial setup. The server starts from the existing sample accounts.
+> Local demo server only (Next.js + SQLite). Production runs the Laravel
+> backend, whose seeder prints a one-time random password instead.
+
+1. Start the server and sign in as the seeded demo owner `admin021` / `admin123` for initial setup. The server starts from the existing sample accounts.
 2. On the first owner connection, recognized Choronai data from that browser is imported once into the empty shared database. A separate browser backup is retained under `choronai-migration-backup`.
 3. After initialization, the server is authoritative for shared data. Other devices use the imported users and passwords. If the browser had a changed owner password, the imported password takes effect for subsequent logins.
 4. Review the imported branches, warehouses, users and opening stock before normal use.
