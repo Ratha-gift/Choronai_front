@@ -165,8 +165,8 @@ export const recordResources: ResourceDef[] = [
         type: "number",
         default: 0,
       }),
-      field("spent", "Total Spent (៛)", "ចំណាយសរុប (៛)", {
-        type: "number",
+      field("spent", "Total Spent", "ចំណាយសរុប", {
+        type: "money",
         default: 0,
       }),
       field("expiry", "Expiry Date", "ថ្ងៃផុតកំណត់", { type: "date" }),

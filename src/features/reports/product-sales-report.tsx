@@ -13,7 +13,13 @@ import {
 } from "@/features/settings/permissions";
 import { useLanguage } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatMoney, formatNumber, toNumber } from "@/lib/format";
+import {
+  exportMoney,
+  formatMoney,
+  formatNumber,
+  moneyHeader,
+  toNumber,
+} from "@/lib/format";
 import { useReportData } from "./use-report-data";
 
 type Line = {
@@ -227,11 +233,11 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
       line.subCategory,
       line.sold,
       line.unit,
-      line.sold ? Math.round(line.gross / line.sold) : 0,
-      Math.round(line.discount),
-      ...(showCost ? [Math.round(line.cost)] : []),
-      Math.round(net(line)),
-      ...(showCost ? [Math.round(profit(line))] : []),
+      line.sold ? exportMoney(line.gross / line.sold) : 0,
+      exportMoney(line.discount),
+      ...(showCost ? [exportMoney(line.cost)] : []),
+      exportMoney(net(line)),
+      ...(showCost ? [exportMoney(profit(line))] : []),
     ];
     // Same totals as the table: one row per category, then the grand total.
     const totalsRow = (rows: Line[], label: string) => [
@@ -242,11 +248,11 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
       "",
       sum(rows, (x) => x.sold),
       "",
-      Math.round(sum(rows, unitPrice)),
-      Math.round(sum(rows, (x) => x.discount)),
-      ...(showCost ? [Math.round(sum(rows, (x) => x.cost))] : []),
-      Math.round(sum(rows, net)),
-      ...(showCost ? [Math.round(sum(rows, profit))] : []),
+      exportMoney(sum(rows, unitPrice)),
+      exportMoney(sum(rows, (x) => x.discount)),
+      ...(showCost ? [exportMoney(sum(rows, (x) => x.cost))] : []),
+      exportMoney(sum(rows, net)),
+      ...(showCost ? [exportMoney(sum(rows, profit))] : []),
     ];
     downloadText(
       `${type ? `product-sales-${type}` : "product-sales"}.csv`,
@@ -259,11 +265,13 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
           l(["Subcategory", "ប្រភេទរង"]),
           l(["Sold", "បានលក់"]),
           l(["Unit", "ឯកតា"]),
-          l(["Unit Price", "តម្លៃឯកតា"]),
-          l(["Discount", "បញ្ចុះតម្លៃ"]),
-          ...(showCost ? [l(["Total Cost", "ថ្លៃដើមសរុប"])] : []),
-          l(["Total Price", "តម្លៃលក់សរុប"]),
-          ...(showCost ? [l(["Net Profit", "ប្រាក់ចំណេញសុទ្ធ"])] : []),
+          moneyHeader(l(["Unit Price", "តម្លៃឯកតា"])),
+          moneyHeader(l(["Discount", "បញ្ចុះតម្លៃ"])),
+          ...(showCost ? [moneyHeader(l(["Total Cost", "ថ្លៃដើមសរុប"]))] : []),
+          moneyHeader(l(["Total Price", "តម្លៃលក់សរុប"])),
+          ...(showCost
+            ? [moneyHeader(l(["Net Profit", "ប្រាក់ចំណេញសុទ្ធ"]))]
+            : []),
         ],
         ...groups.flatMap((group) => [
           ...group.rows.flatMap((line) => [

@@ -20,7 +20,9 @@ export type FieldDef = {
     | "select"
     | "textarea"
     | "password"
-    | "image";
+    | "image"
+    /** Stored in riel, typed in the display currency. */
+    | "money";
   /** type "image": the folder it is uploaded to. */
   imageFolder?: ImageFolder;
   required?: boolean;

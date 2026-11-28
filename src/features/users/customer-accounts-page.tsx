@@ -9,7 +9,7 @@ import { resources } from "@/features/resources";
 import { ResourcePage } from "@/features/resources/resource-page";
 import { usePermissions } from "@/features/settings/permissions";
 import { useLanguage } from "@/i18n";
-import { formatNumber } from "@/lib/format";
+import { formatMoney, formatNumber } from "@/lib/format";
 import { notify } from "@/lib/toast";
 
 const NOT_MEMBER: [string, string] = [
@@ -49,7 +49,12 @@ export function CustomerAccountsPage() {
     if (!account) return;
     const text = password.trim();
     if (!text && !hasPassword(account)) {
-      setError(l(["Enter a password for this account.", "សូមបញ្ចូលពាក្យសម្ងាត់សម្រាប់គណនីនេះ។"]));
+      setError(
+        l([
+          "Enter a password for this account.",
+          "សូមបញ្ចូលពាក្យសម្ងាត់សម្រាប់គណនីនេះ។",
+        ]),
+      );
       return;
     }
     if (text && text.length < 6) {
@@ -113,13 +118,13 @@ export function CustomerAccountsPage() {
     {
       key: "membership",
       label: ["Member Card", "កាតសមាជិក"],
-      value: (row) =>
-        cardOf(row)?.cardNo ?? l(NOT_MEMBER),
+      value: (row) => cardOf(row)?.cardNo ?? l(NOT_MEMBER),
     },
     {
       key: "points",
       label: ["Award Points", "ពិន្ទុរង្វាន់"],
-      value: (row) => (cardOf(row) ? Number(row.awardPoints ?? 0) : l(NOT_MEMBER)),
+      value: (row) =>
+        cardOf(row) ? Number(row.awardPoints ?? 0) : l(NOT_MEMBER),
       render: (row) =>
         cardOf(row) ? (
           formatNumber(Number(row.awardPoints ?? 0), 0)
@@ -140,21 +145,28 @@ export function CustomerAccountsPage() {
           columns,
           fields: undefined,
           detailsLabel: ["Account details", "ព័ត៌មានគណនី"],
-          detailsTitle: (row, t) => `${t(["Mobile account", "គណនីកម្មវិធី"])} · ${String(row.name)}`,
+          detailsTitle: (row, t) =>
+            `${t(["Mobile account", "គណនីកម្មវិធី"])} · ${String(row.name)}`,
           details: (row) => {
             const card = cardOf(row);
             return (
               <div className="form-grid cols-2">
                 <div className="field">
-                  <span className="field-label">{l(["Customer", "អតិថិជន"])}</span>
+                  <span className="field-label">
+                    {l(["Customer", "អតិថិជន"])}
+                  </span>
                   <span>{String(row.name ?? "")}</span>
                 </div>
                 <div className="field">
-                  <span className="field-label">{l(["Phone Number", "លេខទូរស័ព្ទ"])}</span>
+                  <span className="field-label">
+                    {l(["Phone Number", "លេខទូរស័ព្ទ"])}
+                  </span>
                   <span>{String(row.phone ?? "—")}</span>
                 </div>
                 <div className="field">
-                  <span className="field-label">{l(["App Account", "គណនីកម្មវិធី"])}</span>
+                  <span className="field-label">
+                    {l(["App Account", "គណនីកម្មវិធី"])}
+                  </span>
                   <StatusLabel
                     status={
                       !hasPassword(row)
@@ -166,16 +178,26 @@ export function CustomerAccountsPage() {
                   />
                 </div>
                 <div className="field">
-                  <span className="field-label">{l(["Member Card", "កាតសមាជិក"])}</span>
+                  <span className="field-label">
+                    {l(["Member Card", "កាតសមាជិក"])}
+                  </span>
                   <span>{card ? String(card.cardNo) : l(NOT_MEMBER)}</span>
                 </div>
                 <div className="field">
-                  <span className="field-label">{l(["Award Points", "ពិន្ទុរង្វាន់"])}</span>
-                  <span>{card ? String(Number(row.awardPoints ?? 0)) : l(NOT_MEMBER)}</span>
+                  <span className="field-label">
+                    {l(["Award Points", "ពិន្ទុរង្វាន់"])}
+                  </span>
+                  <span>
+                    {card
+                      ? String(Number(row.awardPoints ?? 0))
+                      : l(NOT_MEMBER)}
+                  </span>
                 </div>
                 <div className="field">
-                  <span className="field-label">{l(["Total Spent (៛)", "ចំណាយសរុប (៛)"])}</span>
-                  <span>{card ? String(Number(card.spent ?? 0)) : l(NOT_MEMBER)}</span>
+                  <span className="field-label">
+                    {l(["Total Spent", "ចំណាយសរុប"])}
+                  </span>
+                  <span>{card ? formatMoney(card.spent) : l(NOT_MEMBER)}</span>
                 </div>
               </div>
             );
@@ -193,7 +215,9 @@ export function CustomerAccountsPage() {
               ...(hasPassword(row)
                 ? [
                     {
-                      icon: row.mobileEnabled ? ("lock" as const) : ("check" as const),
+                      icon: row.mobileEnabled
+                        ? ("lock" as const)
+                        : ("check" as const),
                       label: row.mobileEnabled
                         ? l(["Disable sign-in", "បិទការចូល"])
                         : l(["Enable sign-in", "បើកការចូល"]),
@@ -242,7 +266,11 @@ export function CustomerAccountsPage() {
               type="password"
               autoComplete="new-password"
               value={password}
-              placeholder={hasPassword(account) ? l(["Leave blank to keep", "ទុកទទេដើម្បីរក្សាដដែល"]) : ""}
+              placeholder={
+                hasPassword(account)
+                  ? l(["Leave blank to keep", "ទុកទទេដើម្បីរក្សាដដែល"])
+                  : ""
+              }
               onChange={(event) => {
                 setPassword(event.target.value);
                 setError("");

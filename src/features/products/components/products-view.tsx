@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/select";
 import { useCollection } from "@/data/collections";
 import { useLanguage, type Label } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatMoney } from "@/lib/format";
+import { exportMoney, formatMoney, moneyHeader } from "@/lib/format";
 import { notify } from "@/lib/toast";
 import { CSV_COLUMNS, deleteProduct, openProductDialog } from "../actions";
 import { categoryLabel } from "../labels";
@@ -135,15 +135,21 @@ export function ProductsView() {
               "choronai-products.csv",
               toCsv([
                 CSV_COLUMNS.map((name) =>
-                  name === "Cost" && !can("products.cost") ? "" : name,
+                  name === "Cost"
+                    ? can("products.cost")
+                      ? moneyHeader("Cost")
+                      : ""
+                    : name === "Price"
+                      ? moneyHeader("Price")
+                      : name,
                 ),
                 ...products.map((product) => [
                   product.name,
                   product.sku,
                   product.category,
                   productUnit(product),
-                  can("products.cost") ? productCost(product) : "",
-                  sellingPrice(product),
+                  can("products.cost") ? exportMoney(productCost(product)) : "",
+                  exportMoney(sellingPrice(product)),
                   quantity(product),
                   product.alertQuantity ?? 0,
                 ]),

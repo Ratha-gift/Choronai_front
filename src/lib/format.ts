@@ -93,6 +93,21 @@ export const formatMoney = (value: unknown) => {
     : `${formatNumber(value)} ៛`;
 };
 
+/**
+ * A money amount for a CSV cell: the display currency, kept as a plain number
+ * so a spreadsheet can still add it up. Storage stays riel.
+ */
+export const exportMoney = (value: unknown) => {
+  const { code, rate } = displayCurrency();
+  const riel = toNumber(value);
+  return code === "USD"
+    ? Math.round((riel / rate) * 100) / 100
+    : Math.round(riel);
+};
+
+/** A CSV column title that says which currency its amounts are in. */
+export const moneyHeader = (label: string) => `${label} (${currencySymbol()})`;
+
 export const formatUsd = (riel: unknown, rate: number) =>
   `$${formatNumber(toNumber(riel) / (rate || 4100), 2)}`;
 

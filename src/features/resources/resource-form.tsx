@@ -9,6 +9,7 @@ import { Select, type SelectOption } from "@/components/ui/select";
 import { useCollection } from "@/data/collections";
 import type { Row } from "@/data/types";
 import { useLanguage } from "@/i18n";
+import { currencySymbol, fromTyped, toTyped } from "@/lib/format";
 import type { FieldDef } from "./types";
 
 type Values = Record<string, string | number>;
@@ -108,6 +109,49 @@ export function initialValues(fields: FieldDef[], rows: Row[], record?: Row) {
   ) as Values;
 }
 
+/**
+ * Amount typed in the display currency, stored in riel. A text box (not
+ * type="number") so "3." survives until the next digit; the browser clears
+ * an unfinished number input and the decimal point would be lost.
+ */
+function MoneyInput({
+  value,
+  required,
+  onChange,
+}: {
+  value: string | number;
+  required?: boolean;
+  onChange: (value: number) => void;
+}) {
+  const display = value === "" ? "" : String(toTyped(value));
+  const [text, setText] = useState(display);
+  const [last, setLast] = useState(value);
+  // Follow a value changed from outside (e.g. the form reopened); our own
+  // keystrokes set `last`, so "3." is not rewritten to "3".
+  if (value !== last) {
+    setLast(value);
+    setText(display);
+  }
+  return (
+    <input
+      className="form-control"
+      type="text"
+      inputMode="decimal"
+      required={required}
+      value={text}
+      onChange={(event) => {
+        const raw = event.target.value.replace(",", ".");
+        if (!/^\d*\.?\d*$/.test(raw)) return;
+        setText(raw);
+        const next = fromTyped(raw === "" || raw === "." ? 0 : Number(raw));
+        setLast(next);
+        onChange(next);
+      }}
+      onBlur={() => setText(value === "" ? "" : String(toTyped(value)))}
+    />
+  );
+}
+
 /** Picks an image, uploads it and keeps its address; shows it, can clear it. */
 function FieldImage({
   field,
@@ -184,8 +228,13 @@ export function FieldControl({
     value: value ?? "",
     className: "form-control",
   };
+  const label = l(field.label);
   return (
-    <Field label={l(field.label)} required={field.required} full={field.full}>
+    <Field
+      label={field.type === "money" ? `${label} (${currencySymbol()})` : label}
+      required={field.required}
+      full={field.full}
+    >
       {field.type === "select" ? (
         <FieldSelect
           field={field}
@@ -208,6 +257,12 @@ export function FieldControl({
           {...common}
           rows={3}
           onChange={(event) => onChange(event.target.value)}
+        />
+      ) : field.type === "money" ? (
+        <MoneyInput
+          value={value}
+          required={field.required}
+          onChange={onChange}
         />
       ) : (
         <input

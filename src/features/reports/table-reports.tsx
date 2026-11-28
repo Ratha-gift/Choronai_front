@@ -21,7 +21,7 @@ import {
 } from "@/features/products/store";
 import { useLanguage, type Label } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatDate, toNumber } from "@/lib/format";
+import { exportMoney, formatDate, moneyHeader, toNumber } from "@/lib/format";
 import {
   useBranchTitle,
   usePermissions,
@@ -78,7 +78,7 @@ function ReportTable({
             (total, row) => total + toNumber(cellValue(column, row)),
             0,
           );
-          return column.type === "money" ? Math.round(sum) : sum;
+          return column.type === "money" ? exportMoney(sum) : sum;
         }),
       ]
     : [];
@@ -95,10 +95,15 @@ function ReportTable({
             downloadText(
               `${file}.csv`,
               toCsv([
-                columns.map((column) => l(column.label)),
+                columns.map((column) =>
+                  column.type === "money"
+                    ? moneyHeader(l(column.label))
+                    : l(column.label),
+                ),
                 ...rows.map((row) =>
                   columns.map((column) => {
                     const value = cellValue(column, row);
+                    if (column.type === "money") return exportMoney(value);
                     return column.type === "date" || column.type === "datetime"
                       ? formatDate(value, column.type === "datetime")
                       : value;

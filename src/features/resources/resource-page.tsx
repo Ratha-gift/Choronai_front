@@ -10,7 +10,7 @@ import { useCollection } from "@/data/collections";
 import type { Row } from "@/data/types";
 import { useLanguage } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatDate } from "@/lib/format";
+import { exportMoney, formatDate, moneyHeader } from "@/lib/format";
 import { useStored } from "@/lib/store";
 import { notify } from "@/lib/toast";
 import { ResourceForm, initialValues } from "./resource-form";
@@ -87,10 +87,13 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
   }
 
   function exportCsv() {
-    const header = def.columns.map((column) => l(column.label));
+    const header = def.columns.map((column) =>
+      column.type === "money" ? moneyHeader(l(column.label)) : l(column.label),
+    );
     const body = rows.map((row) =>
       def.columns.map((column) => {
         const value = cellValue(column, row);
+        if (column.type === "money") return exportMoney(value);
         return column.type === "date" || column.type === "datetime"
           ? formatDate(value, column.type === "datetime")
           : value;
