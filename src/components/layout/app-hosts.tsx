@@ -3,7 +3,12 @@ import { useEffect, useRef } from "react";
 import { Icon } from "@/components/icons";
 import { ConfirmHost } from "@/components/ui/confirm";
 import { useLanguage } from "@/i18n";
-import { markHydrated, readStored, writeStored } from "@/lib/store";
+import {
+  hydrateStore,
+  markHydrated,
+  readStored,
+  writeStored,
+} from "@/lib/store";
 import { connectWorkspace, refreshWorkspace } from "@/lib/sync";
 import type { Session } from "@/lib/auth";
 import { SyncStatus } from "./sync-status";
@@ -16,6 +21,9 @@ export function AppHosts() {
   const { language } = useLanguage();
   useEffect(() => {
     const initialize = async () => {
+      // Load the cache from IndexedDB (and migrate any legacy localStorage
+      // data) before reading the session, so stored values are available.
+      await hydrateStore();
       const session = readStored<Session | null>("choronai-session-v1", null);
       if (session) {
         try {
