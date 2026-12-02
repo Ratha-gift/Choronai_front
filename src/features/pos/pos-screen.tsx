@@ -42,6 +42,7 @@ import {
   formatUsd,
   localDateTime,
   nextReference,
+  RIEL_NOTE,
   rielChange,
   rielDue,
   toNumber,
@@ -2063,6 +2064,7 @@ export function Receipt({
         | "payments"
         | "tendered"
         | "changeDue"
+        | "returned"
       >
     > & { pointsBalance?: number; pointsEarned?: number };
   onClose: () => void;
@@ -2135,10 +2137,19 @@ export function Receipt({
     toNumber(record.discount) - productDiscountTotal,
   );
   const returns = returnedItems ?? [];
-  const returnedTotal = returns.reduce(
+  const grossReturned = returns.reduce(
     (sum, line) => sum + line.quantity * line.price,
     0,
   );
+  // The money actually given back is net of the sale's order discount; it is
+  // kept on the sale as `returned` (server and browser write the same value).
+  // The returned lines keep the invoice prices, so their totals are prorated.
+  const returnedTotal = toNumber(record.returned) || grossReturned;
+  const returnFactor = grossReturned > 0 ? returnedTotal / grossReturned : 1;
+  const net = Math.max(0, record.grandTotal - returnedTotal);
+  // Cash is rounded to the 100 ៛ note, so a full return can leave less than
+  // one note: that is rounding dust, not an amount the customer still owes.
+  const netTotal = net < RIEL_NOTE ? 0 : net;
   return (
     <Modal
       open
@@ -2252,20 +2263,29 @@ export function Receipt({
                 <tr className="receipt-returned-head">
                   <td colSpan={5}>{l(["Returned Items", "ទំនិញបានត្រឡប់"])}</td>
                 </tr>
-                {returns.map((line, i) => (
-                  <tr key={`r${i}`} className="receipt-returned">
-                    <td>{record.items.length + i + 1}</td>
-                    <td>{line.name}</td>
-                    <td className="num">
-                      -{formatNumber(line.quantity, 3)}
-                      {line.unit && <small>{line.unit}</small>}
-                    </td>
-                    <td className="num">{formatMoney(line.price)}</td>
-                    <td className="num">
-                      -{formatMoney(line.quantity * line.price)}
-                    </td>
-                  </tr>
-                ))}
+                {returns.map((line, i) => {
+                  const gross = line.quantity * line.price;
+                  const refund = gross * returnFactor;
+                  return (
+                    <tr key={`r${i}`} className="receipt-returned">
+                      <td>{record.items.length + i + 1}</td>
+                      <td>{line.name}</td>
+                      <td className="num">
+                        -{formatNumber(line.quantity, 3)}
+                        {line.unit && <small>{line.unit}</small>}
+                      </td>
+                      <td className="num">{formatMoney(line.price)}</td>
+                      <td className="num">
+                        -{formatMoney(refund)}
+                        {gross > refund && (
+                          <small className="receipt-discount">
+                            -{formatMoney(gross - refund)}
+                          </small>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </>
             )}
           </tbody>
@@ -2338,10 +2358,7 @@ export function Receipt({
                   <td colSpan={4}>{l(["Net Total", "សរុបសុទ្ធ"])} (USD)</td>
                   <td className="num">
                     <b className="receipt-grand">
-                      {formatUsd(
-                        Math.max(0, record.grandTotal - returnedTotal),
-                        rate,
-                      )}
+                      {formatUsd(netTotal, rate)}
                     </b>
                   </td>
                 </tr>

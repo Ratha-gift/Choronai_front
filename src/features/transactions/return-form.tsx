@@ -128,11 +128,16 @@ export function ReturnForm() {
   const orderTax = Math.round(toNumber(sale?.orderTax) * share);
   const shipping = Math.round(toNumber(form.shipping));
   const surcharge = Math.round(toNumber(form.surcharge));
-  const returnAmount = Math.max(
-    0,
-    total - discount + orderTax + shipping - surcharge,
-  );
   const counted = lines.filter((line) => line.quantity > 0);
+  // Everything comes back: the refund is the money still paid on the sale, so
+  // the 100 ៛ cash rounding charged at the till is returned as well (the same
+  // rule as SaleService::createReturn).
+  const complete =
+    lines.length > 0 &&
+    lines.every((line) => round(line.quantity) >= round(line.sold));
+  const returnAmount = complete
+    ? Math.max(0, toNumber(sale?.paid) - toNumber(sale?.returned))
+    : Math.max(0, total - discount + orderTax + shipping - surcharge);
 
   function save() {
     if (!sale) {

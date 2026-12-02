@@ -24,7 +24,7 @@ export const formatNumber = (value: unknown, decimals = 0) =>
   });
 
 /** The smallest riel note in use: cash is rounded to it. */
-const RIEL_NOTE = 100;
+export const RIEL_NOTE = 100;
 // The small tolerance keeps 5100.0000001 (from dollar sums) at 5100.
 /** Riel to collect from the customer: 5,050 → 5,100. */
 export const rielDue = (riel: number) =>
