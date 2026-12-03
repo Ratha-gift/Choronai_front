@@ -76,6 +76,19 @@ export function TransactionDetails({ row }: { row: Row }) {
             )}
           </b>
         </div>
+        {record.needsReview && (
+          <div>
+            <span>{l(["Review", "ត្រូវពិនិត្យ"])}</span>
+            <b>
+              <span className="label label-warning">
+                {l(["Needs review", "ត្រូវពិនិត្យ"])}
+              </span>
+              {record.reviewReason && (
+                <small className="line-note">{record.reviewReason}</small>
+              )}
+            </b>
+          </div>
+        )}
       </div>
       {isAdjustment ? (
         <table className="data-table compact">

@@ -16,6 +16,8 @@ export type LineItem = {
     value: number;
   };
   expiry?: string;
+  /** Sales: the expiry batches this line took (the shortest expiry leaves first). */
+  expiries?: { expiry: string | null; quantity: number }[];
   /** Quantity adjustments only. */
   type?: "addition" | "subtraction";
   /** Stock adjustments: the stock on hand before this adjustment, captured
@@ -79,4 +81,7 @@ export type Transaction = Row & {
   registerId?: string;
   /** Sales: every payment; older sales only have `paid` + `paymentMethod`. */
   payments?: Payment[];
+  /** POS sales a manager should look at (stock below zero, expired batch, …). */
+  needsReview?: boolean;
+  reviewReason?: string;
 };

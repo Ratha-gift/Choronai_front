@@ -1,5 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 import { RecordHistory } from "@/components/layout/audit-log";
 import { Modal } from "@/components/ui/modal";
 import { useCollection } from "@/data/collections";
@@ -72,6 +73,62 @@ function useStockByLocation(product: Product) {
   );
 }
 
+type StockLot = {
+  warehouseId: string;
+  expiry: string | null;
+  quantity: number;
+  daysLeft: number | null;
+};
+
+/**
+ * Remaining stock per expiry batch, derived by the server from the stock
+ * ledger. Hidden when the API is not reachable (demo mode), so the dialog
+ * keeps showing the per-branch totals as before.
+ */
+function useStockLots(productId: string, enabled: boolean) {
+  const [loaded, setLoaded] = useState<{
+    id: string;
+    lots: StockLot[];
+  } | null>(null);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    fetch(`/api/backend/products/${productId}/stock-lots`, {
+      cache: "no-store",
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { lots?: Record<string, unknown>[] } | null) => {
+        if (cancelled) return;
+        setLoaded({
+          id: productId,
+          lots: (body?.lots ?? []).map((row) => ({
+            warehouseId: String(row.warehouseId ?? row.warehouse_id ?? ""),
+            expiry: row.expiry ? String(row.expiry) : null,
+            quantity: Number(row.quantity ?? 0),
+            daysLeft:
+              row.daysLeft !== null && row.daysLeft !== undefined
+                ? Number(row.daysLeft)
+                : row.days_left !== null && row.days_left !== undefined
+                  ? Number(row.days_left)
+                  : null,
+          })),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setLoaded({ id: productId, lots: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, enabled, revision]);
+  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  return {
+    lots: loaded?.id === productId ? loaded.lots : null,
+    reload,
+  };
+}
+
 function ProductDetails({
   product: opened,
   onClose,
@@ -83,11 +140,13 @@ function ProductDetails({
   const router = useRouter();
   const { products } = useProducts();
   const { can, branch: ownBranch } = usePermissions();
+  const warehouses = useCollection("warehouses").rows;
   // The saved product, so stock shown is current even if it changed.
   const product = products.find((item) => item.id === opened.id) ?? opened;
   const unit = productUnit(product);
   const showCost = can("products.cost");
   const allLocations = useStockByLocation(product);
+  const { lots } = useStockLots(product.id, tracksStock(product));
   // Users without "See all branches" only see their own branch.
   const locations = ownBranch
     ? allLocations.filter((row) => row.branch === ownBranch)
@@ -95,6 +154,13 @@ function ProductDetails({
   const totalQty = locations.reduce((sum, row) => sum + row.quantity, 0);
   const alert = product.alertQuantity ?? 0;
   const qty = (value: number) => `${formatNumber(value, 3)} ${unit}`;
+  const warehouseRow = (id: string) =>
+    warehouses.find((row) => row.id === id || row.name === id);
+  const branchName = (id: string) => String(warehouseRow(id)?.branch ?? "");
+  const warehouseName = (id: string) => String(warehouseRow(id)?.name ?? id);
+  const lotRows = (lots ?? [])
+    .filter((lot) => Math.abs(lot.quantity) >= 0.0005)
+    .filter((lot) => !ownBranch || branchName(lot.warehouseId) === ownBranch);
 
   const info: [string, string][] = [
     [t.code, product.sku],
@@ -237,6 +303,60 @@ function ProductDetails({
             "សេវាកម្ម និងទំនិញ combo មិនមានស្តុកផ្ទាល់ខ្លួនទេ។",
           ])}
         </p>
+      )}
+
+      {tracksStock(product) && lotRows.length > 0 && (
+        <>
+          <h3 className="details-subtitle">
+            {l(["Expiry batches", "បាច់តាមថ្ងៃផុតកំណត់"])}
+          </h3>
+          <div className="table-responsive">
+            <table className="data-table compact">
+              <thead>
+                <tr>
+                  <th>{t.branch}</th>
+                  <th>{t.warehouse}</th>
+                  <th>{l(["Expiry", "ថ្ងៃផុតកំណត់"])}</th>
+                  <th className="align-right">{t.quantity}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lotRows.map((lot) => {
+                  const expired = lot.daysLeft !== null && lot.daysLeft < 0;
+                  const soon =
+                    lot.daysLeft !== null &&
+                    lot.daysLeft >= 0 &&
+                    lot.daysLeft <= 30;
+                  return (
+                    <tr
+                      key={`${lot.warehouseId}|${lot.expiry ?? "none"}`}
+                      className={
+                        expired ? "row-danger" : soon ? "row-warning" : ""
+                      }
+                    >
+                      <td>{branchName(lot.warehouseId)}</td>
+                      <td>{warehouseName(lot.warehouseId)}</td>
+                      <td>
+                        {lot.expiry
+                          ? formatDate(lot.expiry)
+                          : l([
+                              "No expiry recorded",
+                              "មិនបានកត់ថ្ងៃផុតកំណត់",
+                            ])}
+                        {expired && (
+                          <small className="stock-flag">
+                            {l(["expired", "ផុតកំណត់"])}
+                          </small>
+                        )}
+                      </td>
+                      <td className="align-right">{qty(lot.quantity)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       <RecordHistory id={product.id} refreshKey={product} defaultOpen />
