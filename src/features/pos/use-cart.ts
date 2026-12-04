@@ -165,7 +165,7 @@ export function useCart(cashier: string) {
         : toNumber(adjustments.taxRate),
     );
     const shipping = Math.round(toNumber(adjustments.shipping));
-    const payable = Math.max(0, taxable + orderTax + shipping);
+    const payable = Math.max(0, Math.round(taxable + orderTax + shipping));
     return {
       count: items.length,
       quantity: items.reduce((sum, line) => sum + line.quantity, 0),

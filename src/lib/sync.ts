@@ -4,6 +4,8 @@ import { useSyncExternalStore } from "react";
 import { SEED } from "@/data/seed";
 import { applyRemote } from "./store";
 import { scrubStoredPasswords } from "./scrub";
+import { notify } from "./toast";
+import { idbGet, idbLoadAll, idbRemove, idbSet } from "./idb";
 
 type Changes = Record<string, unknown>;
 type Row = Record<string, unknown> & { id: unknown };
@@ -74,12 +76,6 @@ function replay(theirs: unknown, ops: Ops): unknown {
   }
   return ops.value;
 }
-/** The wire form of a commit: its patch, or the whole collections when the
- *  change has no patch (the first import and older saved outboxes). */
-function payload(commit: Commit) {
-  if (!commit.ops) return commit;
-  return { id: commit.id, revision: commit.revision, ops: commit.ops };
-}
 const sharedKeys = new Set([
   ...Object.keys(SEED).map((name) => `choronai-${name}-v1`),
   "choronai-next-catalog-v1",
@@ -133,11 +129,24 @@ function outboxKey() {
   }
   return `choronai-outbox-${username}-${client}`;
 }
+let storageWarned = false;
 function persist() {
-  localStorage.setItem(
-    outboxKey(),
-    JSON.stringify({ revision, queue, draft, draftBase }),
-  );
+  // The outbox lives in IndexedDB (hundreds of MB) rather than localStorage
+  // (~5 MB), so a long offline queue no longer fills up. Writing is async;
+  // the work is already safe in memory and the commit still flushes even if
+  // the write loses a race, so this never blocks or crashes a sale.
+  idbSet(outboxKey(), JSON.stringify({ revision, queue, draft, draftBase }))
+    .then(() => {
+      storageWarned = false;
+    })
+    .catch(() => {
+      if (storageWarned) return;
+      storageWarned = true;
+      notify(
+        "Browser storage is full: this sale is kept in memory and will still sync, but unsent work could be lost on reload. Remove large product images. / ទំហំផ្ទុកពេញ៖ ការលក់រក្សាក្នុងអង្គចងចាំ នៅតែ sync បាន តែការងារមិនទាន់ផ្ញើអាចបាត់ពេល reload។ សូមលុបរូបភាពផលិតផលធំៗ។",
+        "error",
+      );
+    });
 }
 export function queueChange(key: string, value: unknown, old?: unknown) {
   if (!isSharedKey(key)) return;
@@ -191,12 +200,19 @@ export async function flush() {
   try {
     while (queue.length) {
       emit("syncing");
+      const commit = queue[0];
+      // Delta sync: once the shared data lives in Laravel, upload only the
+      // rows this commit touched (ops) instead of the whole collection — the
+      // server rebuilds it from its own data. Fall back to the full `changes`
+      // when there is no ops (first import, or an outbox from before this).
+      const body =
+        commit.ops && usesLaravel()
+          ? { id: commit.id, revision: commit.revision, ops: commit.ops }
+          : commit;
       const response = await fetch("/api/workspace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // Only this commit's own rows (ops): sending whole collections made
-        // every save as heavy as the shop's entire history.
-        body: JSON.stringify(payload(queue[0])),
+        body: JSON.stringify(body),
       });
       const result = await response.json().catch(() => ({}));
       // Server down or restarting (5xx): keep the work and retry later,
@@ -230,9 +246,9 @@ export async function flush() {
     emit("synced");
     if (
       recoveredOutbox &&
-      localStorage.getItem(recoveredOutbox.key) === recoveredOutbox.value
+      (await idbGet(recoveredOutbox.key)) === recoveredOutbox.value
     )
-      localStorage.removeItem(recoveredOutbox.key);
+      await idbRemove(recoveredOutbox.key);
     recoveredOutbox = undefined;
   } catch {
     emit(
@@ -256,7 +272,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
       "Sync the previous user's pending changes before switching accounts.",
     );
   username = user;
-  let saved = localStorage.getItem(outboxKey());
+  let saved = await idbGet(outboxKey());
   if (
     !saved ||
     !(
@@ -264,14 +280,15 @@ export async function connectWorkspace(user: string, owner: boolean) {
       Object.keys(JSON.parse(saved).draft ?? {}).length
     )
   ) {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index)!;
+    // This device's own queue is empty: look for unsent work left under
+    // another client id for the same user (e.g. after a reconnect).
+    const entries = await idbLoadAll();
+    for (const [key, value] of entries) {
       if (
         key === outboxKey() ||
         !key.startsWith(`choronai-outbox-${username}-`)
       )
         continue;
-      const value = localStorage.getItem(key)!;
       const candidate = JSON.parse(value);
       if (
         candidate.queue?.length ||
@@ -322,12 +339,12 @@ export async function connectWorkspace(user: string, owner: boolean) {
         "The owner must sign in once to initialize the shared database.",
       );
     const local: Changes = {};
-    sharedKeys.forEach((key) => {
-      const value = localStorage.getItem(key);
+    for (const key of sharedKeys) {
+      const value = await idbGet(key);
       if (value) local[key] = JSON.parse(value);
-    });
+    }
     // Keep a separate backup of the browser data before the first migration.
-    localStorage.setItem("choronai-migration-backup", JSON.stringify(local));
+    await idbSet("choronai-migration-backup", JSON.stringify(local));
     const imported = await fetch("/api/workspace", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -430,10 +447,7 @@ export async function resolveFromServer() {
   const response = await fetch("/api/workspace", { cache: "no-store" });
   if (!response.ok) throw new Error("Could not load server data.");
   const remote = await response.json();
-  localStorage.setItem(
-    `choronai-conflict-backup-${Date.now()}`,
-    JSON.stringify(queue),
-  );
+  await idbSet(`choronai-conflict-backup-${Date.now()}`, JSON.stringify(queue));
   queue = [];
   revision = remote.revision;
   applyRemote(remote.data);

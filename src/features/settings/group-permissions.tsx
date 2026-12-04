@@ -50,6 +50,7 @@ const MODULES: {
       ["pos", ["POS", "POS"]],
       ["payments", ["Payments", "ការទូទាត់"]],
       ["returns", ["Return Sales", "លក់ត្រឡប់"]],
+      ["refundAnyBranch", ["Refund Any Branch", "ត្រឡប់គ្រប់សាខា"]],
       ["cancel", ["Cancel Sales", "បោះបង់"]],
       ["registers", ["Open / Close Register", "បើក / បិទបញ្ជរ"]],
     ],
