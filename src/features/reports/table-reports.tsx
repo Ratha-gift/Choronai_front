@@ -21,7 +21,7 @@ import {
 } from "@/features/products/store";
 import { useLanguage, type Label } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatDate } from "@/lib/format";
+import { exportMoney, formatDate, moneyHeader, toNumber } from "@/lib/format";
 import {
   useBranchTitle,
   usePermissions,
@@ -70,6 +70,18 @@ function ReportTable({
 }) {
   const { l, t } = useLanguage();
   const branchTitle = useBranchTitle();
+  const totals = columns.some((column) => column.total)
+    ? [
+        columns.map((column, index) => {
+          if (!column.total) return index === 0 ? t.total : "";
+          const sum = rows.reduce(
+            (total, row) => total + toNumber(cellValue(column, row)),
+            0,
+          );
+          return column.type === "money" ? exportMoney(sum) : sum;
+        }),
+      ]
+    : [];
   return (
     <Box
       icon={icon}
@@ -83,15 +95,22 @@ function ReportTable({
             downloadText(
               `${file}.csv`,
               toCsv([
-                columns.map((column) => l(column.label)),
+                columns.map((column) =>
+                  column.type === "money"
+                    ? moneyHeader(l(column.label))
+                    : l(column.label),
+                ),
                 ...rows.map((row) =>
                   columns.map((column) => {
                     const value = cellValue(column, row);
+                    if (column.type === "money") return exportMoney(value);
                     return column.type === "date" || column.type === "datetime"
                       ? formatDate(value, column.type === "datetime")
                       : value;
                   }),
                 ),
+                // The table shows these totals; the file needs them too.
+                ...(rows.length > 1 ? totals : []),
               ]),
             ),
         },
@@ -370,9 +389,13 @@ export function CategoriesReport() {
         receivedQty: total((move) => move.receivedQty),
         soldQty: total((move) => move.soldQty),
         receivedAmount: total((move) => move.receivedAmount),
-        soldAmount: total((move) => move.soldAmount),
+        // Returns take their money (and their cost) back out of the totals.
+        soldAmount: total((move) => move.soldAmount - move.returnedAmount),
         profit: total(
-          (move) => move.soldAmount - move.soldQty * productCost(move.product),
+          (move) =>
+            move.soldAmount -
+            move.returnedAmount -
+            (move.soldCost - move.returnedCost),
         ),
       };
     },
@@ -404,22 +427,24 @@ export function CategoriesReport() {
 export function ProductsReport() {
   const { l, language } = useLanguage();
   const { warehouse: ownWarehouse } = usePermissions();
-  const { movements, sales } = useReportData();
+  const { movements, sales, saleReturns } = useReportData();
   const warehouses = useCollection("warehouses").rows;
   const [warehouse, setWarehouse] = useState("");
   const [type, setType] = useState("");
   const inWarehouse = useWarehouseStock(warehouse);
 
   const sold = new Map<string, { qty: number; amount: number }>();
-  for (const sale of sales) {
-    if (warehouse && sale.warehouse !== warehouse) continue;
-    for (const line of sale.items) {
-      const row = sold.get(line.productId) ?? { qty: 0, amount: 0 };
-      row.qty += line.quantity;
-      row.amount += line.quantity * line.price;
-      sold.set(line.productId, row);
+  const add = (row: Transaction, sign: number) => {
+    if (warehouse && row.warehouse !== warehouse) return;
+    for (const line of row.items) {
+      const entry = sold.get(line.productId) ?? { qty: 0, amount: 0 };
+      entry.qty += sign * line.quantity;
+      entry.amount += sign * line.quantity * line.price;
+      sold.set(line.productId, entry);
     }
-  }
+  };
+  for (const sale of sales) add(sale, 1);
+  for (const row of saleReturns) add(row, -1);
 
   const rows = movements
     .filter((move) => !type || (move.product.type ?? "standard") === type)

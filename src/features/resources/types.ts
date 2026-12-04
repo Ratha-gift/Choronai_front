@@ -20,7 +20,9 @@ export type FieldDef = {
     | "select"
     | "textarea"
     | "password"
-    | "image";
+    | "image"
+    /** Stored in riel, typed in the display currency. */
+    | "money";
   /** type "image": the folder it is uploaded to. */
   imageFolder?: ImageFolder;
   required?: boolean;
@@ -32,6 +34,8 @@ export type FieldDef = {
     name: CollectionName;
     field: string;
     labelField?: string;
+    /** Offer only the rows this passes; `values` are the form's current values. */
+    filter?: (row: Row, values: Record<string, string | number>) => boolean;
   };
   default?: string | number | ((rows: Row[]) => string | number);
   full?: boolean;
@@ -71,8 +75,12 @@ export type ResourceDef = {
   /** Open a full page instead of the modal to edit a record. */
   editHref?: (row: Row) => string;
   rowActions?: "menu" | "icons";
-  /** Body of the "details" modal. */
-  details?: (row: Row) => ReactNode;
+  /** Text of the details row action; defaults to "Details". */
+  detailsLabel?: Label;
+  /** Title of the details modal; defaults to "<noun> details". */
+  detailsTitle?: (row: Row, l: (label: Label) => string) => ReactNode;
+  /** Body of the "details" modal; `close` closes it (e.g. after saving). */
+  details?: (row: Row, controls: { close: () => void }) => ReactNode;
   /** Extra items for the Actions menu. */
   menuItems?: (
     row: Row,
@@ -103,5 +111,17 @@ export type ResourceDef = {
   prepare?: (
     values: Record<string, unknown>,
     existing?: Row,
-  ) => { values: Record<string, unknown> } | { error: Label };
+  ) =>
+    | { values: Record<string, unknown> }
+    | { error: Label }
+    | Promise<{ values: Record<string, unknown> } | { error: Label }>;
+  /**
+   * Laravel mode only: save through a dedicated API endpoint instead of the
+   * synced collections (e.g. a password that must never be stored locally).
+   * Return a message to show and keep the form open.
+   */
+  remoteSave?: (
+    input: Record<string, unknown>,
+    existing?: Row,
+  ) => Promise<Label | void>;
 };

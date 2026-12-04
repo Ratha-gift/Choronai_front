@@ -52,12 +52,17 @@ npm run dev
 
 Then open **http://localhost:3000** and sign in. The point of sale is at **http://localhost:3000/pos**.
 
+Without a Laravel backend the app runs its built-in **local demo** data, whose
+sample accounts are:
+
 | Sample account | Password     | Group |
 | -------------- | ------------ | ----- |
 | `admin021`     | `admin123`   | Owner |
 | `cashier01`    | `cashier123` | Sale  |
 
-> Change these passwords under **People → Users** before real use. The sample accounts stop appearing on the sign-in page once their passwords are changed.
+> Demo-mode only — these accounts do not exist in production. In Laravel mode
+> the backend seeder prints a one-time random password for each account
+> (see `Choronai_back/README.md`).
 
 The first visit shows sample products, sales and customers so every screen has something in it.
 

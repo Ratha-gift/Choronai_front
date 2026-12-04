@@ -1,6 +1,13 @@
 import type { Label } from "@/i18n";
 import { getRows } from "@/data/collections";
+import {
+  PERMISSIONS_KEY,
+  type GroupPermissionMap,
+} from "@/features/settings/permissions";
+import { makeId } from "@/lib/format";
+import { readStored } from "@/lib/store";
 import { currentUsername, prepareUser, type UserError } from "@/lib/auth";
+import type { Row } from "@/data/types";
 
 const USER_ERRORS: Record<UserError, Label> = {
   usernameTaken: [
@@ -16,6 +23,97 @@ const USER_ERRORS: Record<UserError, Label> = {
     "ពាក្យសម្ងាត់ត្រូវមានយ៉ាងហោចណាស់ 6 តួ",
   ],
 };
+
+const USER_SAVE_ERRORS = {
+  forbidden: [
+    "You do not have permission to change this account.",
+    "អ្នកគ្មានសិទ្ធិកែគណនីនេះទេ។",
+  ],
+  refused: [
+    "The details were refused (the username may already be taken).",
+    "ព័ត៌មានត្រូវបានបដិសេធ (ឈ្មោះគណនីអាចមានរួចហើយ)។",
+  ],
+  offline: [
+    "Could not reach the server. Check the connection and try again.",
+    "មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេបានទេ។ សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
+  ],
+  password: [
+    "The details were saved, but the password was not changed. Try again.",
+    "ព័ត៌មានបានរក្សាទុក ប៉ុន្តែពាក្យសម្ងាត់មិនបានប្តូរទេ។ សូមព្យាយាមម្តងទៀត។",
+  ],
+} satisfies Record<string, Label>;
+
+const saveError = (status: number): Label =>
+  status === 403
+    ? USER_SAVE_ERRORS.forbidden
+    : status === 422
+      ? USER_SAVE_ERRORS.refused
+      : USER_SAVE_ERRORS.offline;
+
+/**
+ * Account saves go through the users API, never the workspace collections:
+ * the password travels once in the request body and is stored as a bcrypt
+ * hash by the server, so no plaintext reaches localStorage or a backup.
+ */
+async function saveUserAccount(
+  input: Record<string, unknown>,
+  existing?: Row,
+): Promise<Label | void> {
+  const prepared = await prepareUser(input, existing);
+  if ("error" in prepared) return USER_ERRORS[prepared.error];
+  const { values, password } = prepared;
+  const group = String(values.group ?? "");
+  const groupId = String(
+    getRows("userGroups").find(
+      (row) =>
+        String(row.description ?? "") === group ||
+        String(row.name ?? "") === group,
+    )?.id ?? "",
+  );
+  if (!groupId) return USER_SAVE_ERRORS.refused;
+  const body = {
+    firstName: values.firstName ?? "",
+    lastName: values.lastName ?? "",
+    username: values.username,
+    email: values.email ?? "",
+    phone: values.phone ?? "",
+    branch: values.branch ?? "",
+    groupId,
+    status: values.status ?? "active",
+  };
+  const send = (url: string, method: string, payload: unknown) =>
+    fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  try {
+    if (!existing) {
+      const response = await send("/api/backend/users", "POST", {
+        ...body,
+        id: makeId(),
+        password,
+      });
+      return response.ok ? undefined : saveError(response.status);
+    }
+    const response = await send(
+      `/api/backend/users/${existing.id}`,
+      "PATCH",
+      body,
+    );
+    if (!response.ok) return saveError(response.status);
+    if (password) {
+      const changed = await send(
+        `/api/backend/users/${existing.id}/password`,
+        "PUT",
+        { password },
+      );
+      if (!changed.ok) return USER_SAVE_ERRORS.password;
+    }
+  } catch {
+    return USER_SAVE_ERRORS.offline;
+  }
+}
 import type { ResourceDef } from "../types";
 import { col, field, nextCode, required } from "./helpers";
 
@@ -160,8 +258,8 @@ export const recordResources: ResourceDef[] = [
         type: "number",
         default: 0,
       }),
-      field("spent", "Total Spent (៛)", "ចំណាយសរុប (៛)", {
-        type: "number",
+      field("spent", "Total Spent", "ចំណាយសរុប", {
+        type: "money",
         default: 0,
       }),
       field("expiry", "Expiry Date", "ថ្ងៃផុតកំណត់", { type: "date" }),
@@ -240,10 +338,29 @@ export const recordResources: ResourceDef[] = [
       }),
       // The branch the user works at; the POS sells for this branch.
       // Empty = all branches (the POS then uses its default branch).
+      // Group Permissions → Branch Access ticks limit the choices.
       field("branch", "Branch", "សាខា", {
         type: "select",
         emptyLabel: ["All branches", "គ្រប់សាខា"],
-        collection: { name: "branches", field: "name" },
+        collection: {
+          name: "branches",
+          field: "name",
+          filter: (row, values) => {
+            const group = getRows("userGroups").find(
+              (candidate) =>
+                String(candidate.description ?? "") === String(values.group ?? ""),
+            );
+            if (!group) return true;
+            const saved = readStored<GroupPermissionMap>(PERMISSIONS_KEY, {});
+            const ticks = Object.entries(saved[String(group.id)] ?? {})
+              .filter(
+                ([key, on]) =>
+                  on && key.startsWith("branches.") && key !== "branches.all",
+              )
+              .map(([key]) => key.slice("branches.".length));
+            return !ticks.length || ticks.includes(String(row.id));
+          },
+        },
       }),
       required("status", "Status", "ស្ថានភាព", {
         type: "select",
@@ -257,10 +374,11 @@ export const recordResources: ResourceDef[] = [
         { type: "password", full: true },
       ),
     ],
-    prepare: (values, existing) => {
-      const result = prepareUser(values, existing);
+    prepare: async (values, existing) => {
+      const result = await prepareUser(values, existing);
       if ("values" in result) return result;
       return { error: USER_ERRORS[result.error] };
     },
+    remoteSave: saveUserAccount,
   },
 ];

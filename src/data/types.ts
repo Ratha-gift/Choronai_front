@@ -8,6 +8,8 @@ export type LineItem = {
   quantity: number;
   /** Unit cost for stock receive / issue, unit price for sales. Riel. */
   price: number;
+  /** The product's cost when the sale was made (snapshot for reports). */
+  cost?: number;
   productDiscount?: {
     /** Percentage when true, riel when false. */
     percent: boolean;
@@ -59,6 +61,12 @@ export type Transaction = Row & {
   /** Sale returns: fee kept from the refund. */
   surcharge?: number;
   grandTotal: number;
+  /** Cash goes by the 100 ៛ note: what the customer was charged and given back. */
+  totalBeforeRounding?: number;
+  rounding?: number;
+  tendered?: number;
+  changeBeforeRounding?: number;
+  changeDue?: number;
   paid: number;
   returned: number;
   balance: number;

@@ -140,8 +140,8 @@
    visual position is set here with `order`. */
 .pos-layout {
   display: grid;
-  /* Give the product and entry panels more room beside the cart. */
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  /* Equal halves: products and the order panel share the screen. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
   height: calc(100dvh - 60px);
   min-height: 0;
@@ -176,8 +176,8 @@
   min-height: 0;
 }
 .pos-browser {
-  padding: 14px;
-  gap: 10px;
+  padding: 8px;
+  gap: 6px;
 }
 .pos .form-control {
   min-height: var(--touch);
@@ -213,15 +213,25 @@
 
 /* Order panel (right side) */
 .pos-order {
-  padding: 14px;
-  gap: 10px;
+  padding: 10px;
+  gap: 6px;
+}
+/* Compact entry fields leave more rows for the cart. */
+.pos-order .form-control,
+.pos-order .pos-field-icon,
+.pos-order .addon {
+  min-height: 36px;
+}
+.pos-order .pos-field-icon,
+.pos-order .addon {
+  min-width: 36px;
 }
 .pos-order-head {
   display: grid;
   /* minmax(0, …): on small screens the two pickers shrink instead of
      pushing the order panel wider than the screen. */
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 6px;
 }
 .pos-order-head > * {
   min-width: 0;
@@ -229,8 +239,8 @@
 .pos-scan {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
+  gap: 8px;
+  padding: 0 10px;
   border: 2px solid var(--brand);
   border-radius: 8px;
   background: #fff;
@@ -238,10 +248,10 @@
 }
 .pos-scan input {
   flex: 1;
-  min-height: var(--touch);
+  min-height: 36px;
   border: 0;
   background: none;
-  font-size: var(--text-body);
+  font-size: 14px;
   outline: none;
 }
 .pos-scan:focus-within {
@@ -251,9 +261,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 0;
   color: var(--ink);
-  font-size: var(--text-body);
+  font-size: 14px;
 }
 .pos-count {
   min-width: 22px;
@@ -288,21 +298,20 @@
 }
 .pos-cart {
   flex: 1;
-  min-height: 120px;
+  min-height: 96px;
   overflow: auto;
   border: 1px solid var(--brand-line);
   border-radius: 8px;
   background: #fbfcfe;
 }
+/* One compact row per line: photo, name, stepper, line total, remove. */
 .cart-line {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  grid-template-areas:
-    "thumb info    remove"
-    "thumb stepper subtotal";
+  grid-template-columns: 26px minmax(0, 1fr) auto auto 26px;
+  grid-template-areas: "thumb info stepper subtotal remove";
   align-items: center;
-  gap: 4px 10px;
-  padding: 8px 10px;
+  gap: 3px 8px;
+  padding: 4px 8px;
   border-bottom: 1px solid #e9eef5;
   background: #fff;
 }
@@ -311,12 +320,12 @@
   align-self: center;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 26px;
+  height: 26px;
   border-radius: 4px;
   background: var(--brand-soft);
   color: var(--brand);
-  font-size: 15px;
+  font-size: 12px;
   font-weight: 700;
   overflow: hidden;
 }
@@ -331,8 +340,8 @@
 .cart-line .cart-remove {
   grid-area: remove;
   justify-self: end;
-  width: 34px;
-  height: 34px;
+  width: 26px;
+  height: 26px;
 }
 .cart-line .qty-stepper {
   grid-area: stepper;
@@ -344,13 +353,13 @@
 }
 /* Compact stepper keeps the narrow cart panel from overflowing. */
 .cart-line .qty-stepper button {
-  width: 34px;
-  height: 34px;
+  width: 24px;
+  height: 24px;
 }
 .cart-line .qty-stepper input {
-  width: 42px;
-  height: 34px;
-  font-size: 14px;
+  width: 38px;
+  height: 24px;
+  font-size: 12px;
 }
 .cart-info {
   display: grid;
@@ -361,11 +370,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink);
-  font-size: var(--text-body);
+  font-size: 13px;
+  line-height: 1.2;
 }
 .cart-info small {
   color: var(--muted);
-  font-size: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.2;
 }
 .cart-info .cart-discount,
 .receipt .receipt-discount {
@@ -374,7 +385,7 @@
 .cart-subtotal {
   text-align: right;
   color: var(--ink);
-  font-size: var(--text-body);
+  font-size: 13px;
   white-space: nowrap;
 }
 .cart-remove {
@@ -439,9 +450,9 @@
 .pos-summary {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px 24px;
-  padding: 2px 4px;
-  font-size: var(--text-muted);
+  gap: 2px 16px;
+  padding: 0 2px;
+  font-size: 12px;
 }
 .pos-summary-column {
   display: grid;
@@ -453,7 +464,7 @@
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  padding: 3px 0;
+  padding: 2px 0;
   border-bottom: 1px dashed var(--brand-line);
   color: var(--muted);
 }
@@ -470,16 +481,16 @@
 }
 .pos-summary-edit input,
 .pos-summary-edit select {
-  min-height: var(--touch);
+  min-height: 30px;
   border: 1px solid var(--brand-line);
   border-radius: 6px;
   background: #fff;
   color: var(--ink);
-  font-size: var(--text-body);
+  font-size: 12px;
 }
 .pos-summary-edit input {
-  width: 96px;
-  padding: 0 8px;
+  width: 78px;
+  padding: 0 6px;
   text-align: right;
 }
 .pos-summary-edit select {
@@ -501,13 +512,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 8px 12px;
   border-radius: 6px;
   background: var(--brand);
   color: #fff;
 }
 .pos-payable > span {
-  font-size: var(--text-body);
+  font-size: 13px;
   opacity: 0.95;
 }
 .pos-payable div {
@@ -515,8 +526,8 @@
   justify-items: end;
 }
 .pos-payable strong {
-  font-size: 28px;
-  line-height: 1.15;
+  font-size: 22px;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 /* The riel sign matches the number size instead of shrinking as a glyph. */
@@ -533,12 +544,13 @@
 .pos-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 .pos-actions .pos-btn {
   flex: 1;
-  min-width: 92px;
-  min-height: 50px;
+  min-width: 84px;
+  min-height: 44px;
+  font-size: 13px;
 }
 .pos-btn {
   display: inline-flex;
@@ -705,7 +717,7 @@
 /* Filter toolbar above the grid: search field + category chips. */
 .pos-filter {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 .pos-filter-search {
   display: flex;
@@ -724,27 +736,27 @@
 .pos-filter-search input {
   flex: 1;
   min-width: 0;
-  min-height: 38px;
+  min-height: 34px;
   border: 0;
   background: none;
   color: var(--ink);
-  font-size: 14px;
+  font-size: 13.5px;
   outline: none;
 }
 .pos-filter-cats {
   display: flex;
   flex-wrap: wrap;
   min-width: 0;
-  gap: 6px;
+  gap: 5px;
 }
 .pos-filter-cats button {
-  min-height: 32px;
-  padding: 0 12px;
+  min-height: 30px;
+  padding: 0 10px;
   border: 1px solid var(--brand-line);
   border-radius: 6px;
   background: #fff;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 .pos-filter-cats button:hover {
@@ -760,17 +772,16 @@
 /* Product tiles adapt to the browser width while keeping a usable minimum. */
 .pos-products {
   flex: 1;
-  min-height: 140px;
+  min-height: 120px;
   overflow-y: auto;
   display: grid;
-  /* Always 4 tiles per row, the same layout on every screen size: the
-     tiles grow or shrink with the panel (phones: 2, see responsive.css). */
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Tiles keep a readable width while wide screens fit another column. */
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
   /* Rows as tall as their tiles: the panel scrolls, tiles never squash. */
   grid-auto-rows: max-content;
   align-content: start;
-  gap: 8px;
-  padding: 8px;
+  gap: 6px;
+  padding: 6px;
   background: #b9c6dc;
   border-radius: 4px;
 }
@@ -795,7 +806,7 @@
      Chrome sized the grid rows shorter than the tiles, so rows overlapped. */
   padding: 0;
   border: 1px solid var(--brand-line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--brand-soft);
   overflow: hidden;
   text-align: left;
@@ -807,7 +818,7 @@
 .pos-card::before {
   content: "";
   display: block;
-  padding-top: 75%;
+  padding-top: 68%;
 }
 .pos-card:hover {
   transform: translateY(-2px);
@@ -841,27 +852,27 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  padding: 6px;
+  padding: 4px;
 }
 .pos-initial {
   color: var(--brand);
-  font-size: 34px;
+  font-size: 26px;
   font-weight: 700;
 }
 .pos-card-count {
   position: absolute;
-  top: 7px;
-  right: 7px;
-  min-width: 26px;
-  height: 26px;
-  padding: 0 7px;
+  top: 5px;
+  right: 5px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
   border: 1px solid #ffffffa6;
-  border-radius: 13px;
+  border-radius: 11px;
   background: var(--brand);
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  line-height: 24px;
+  line-height: 20px;
   text-align: center;
   box-shadow: 0 2px 6px #043a8540;
 }
@@ -874,8 +885,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
-  padding: 28px 9px 9px;
+  gap: 1px;
+  padding: 18px 6px 5px;
   background: linear-gradient(180deg, transparent 12%, #0866e9a6 62%, #043a85dc);
   text-align: left;
 }
@@ -886,9 +897,9 @@
   overflow: hidden;
   min-width: 0;
   color: #fff;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.2;
   text-shadow: 0 1px 2px #043a8570;
 }
 /* Price stays on one line: amount, space, currency (⚡ shared Khmer stack). */
@@ -899,7 +910,7 @@
 .pos-card-price {
   overflow: hidden;
   color: #dceaff;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

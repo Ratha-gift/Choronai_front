@@ -9,6 +9,7 @@ import { Select, type SelectOption } from "@/components/ui/select";
 import { useCollection } from "@/data/collections";
 import type { Row } from "@/data/types";
 import { useLanguage } from "@/i18n";
+import { currencySymbol, fromTyped, toTyped } from "@/lib/format";
 import type { FieldDef } from "./types";
 
 type Values = Record<string, string | number>;
@@ -17,19 +18,24 @@ type Values = Record<string, string | number>;
 function FieldSelect({
   field,
   value,
+  values,
   onChange,
 }: {
   field: FieldDef;
   value: string | number;
+  values: Values;
   onChange: (value: string) => void;
 }) {
   const { l, t } = useLanguage();
   // Always call the hook; the result is ignored for static-only fields.
   const { rows } = useCollection(field.collection?.name ?? "units");
+  const offered = field.collection?.filter
+    ? rows.filter((row) => field.collection!.filter!(row, values))
+    : rows;
   const fromCollection = field.collection
     ? [
         ...new Map(
-          rows
+          offered
             .map((row): [string, SelectOption] | null => {
               const value = String(row[field.collection!.field] ?? "");
               const label = String(
@@ -103,6 +109,49 @@ export function initialValues(fields: FieldDef[], rows: Row[], record?: Row) {
   ) as Values;
 }
 
+/**
+ * Amount typed in the display currency, stored in riel. A text box (not
+ * type="number") so "3." survives until the next digit; the browser clears
+ * an unfinished number input and the decimal point would be lost.
+ */
+function MoneyInput({
+  value,
+  required,
+  onChange,
+}: {
+  value: string | number;
+  required?: boolean;
+  onChange: (value: number) => void;
+}) {
+  const display = value === "" ? "" : String(toTyped(value));
+  const [text, setText] = useState(display);
+  const [last, setLast] = useState(value);
+  // Follow a value changed from outside (e.g. the form reopened); our own
+  // keystrokes set `last`, so "3." is not rewritten to "3".
+  if (value !== last) {
+    setLast(value);
+    setText(display);
+  }
+  return (
+    <input
+      className="form-control"
+      type="text"
+      inputMode="decimal"
+      required={required}
+      value={text}
+      onChange={(event) => {
+        const raw = event.target.value.replace(",", ".");
+        if (!/^\d*\.?\d*$/.test(raw)) return;
+        setText(raw);
+        const next = fromTyped(raw === "" || raw === "." ? 0 : Number(raw));
+        setLast(next);
+        onChange(next);
+      }}
+      onBlur={() => setText(value === "" ? "" : String(toTyped(value)))}
+    />
+  );
+}
+
 /** Picks an image, uploads it and keeps its address; shows it, can clear it. */
 function FieldImage({
   field,
@@ -165,10 +214,12 @@ function FieldImage({
 export function FieldControl({
   field,
   value,
+  values = {},
   onChange,
 }: {
   field: FieldDef;
   value: string | number;
+  values?: Values;
   onChange: (value: string | number) => void;
 }) {
   const { l } = useLanguage();
@@ -177,10 +228,20 @@ export function FieldControl({
     value: value ?? "",
     className: "form-control",
   };
+  const label = l(field.label);
   return (
-    <Field label={l(field.label)} required={field.required} full={field.full}>
+    <Field
+      label={field.type === "money" ? `${label} (${currencySymbol()})` : label}
+      required={field.required}
+      full={field.full}
+    >
       {field.type === "select" ? (
-        <FieldSelect field={field} value={value} onChange={onChange} />
+        <FieldSelect
+          field={field}
+          value={value}
+          values={values}
+          onChange={onChange}
+        />
       ) : field.type === "image" ? (
         <FieldImage field={field} value={value} onChange={onChange} />
       ) : field.type === "password" ? (
@@ -196,6 +257,12 @@ export function FieldControl({
           {...common}
           rows={3}
           onChange={(event) => onChange(event.target.value)}
+        />
+      ) : field.type === "money" ? (
+        <MoneyInput
+          value={value}
+          required={field.required}
+          onChange={onChange}
         />
       ) : (
         <input
@@ -234,23 +301,33 @@ export function ResourceForm({
   columns?: 1 | 2 | 3;
   initial: Values;
   onClose: () => void;
-  onSave: (values: Values) => void;
+  onSave: (values: Values) => void | Promise<void>;
   submitLabel: string;
   /** When editing: shows the record's change log under the form. */
   recordId?: string;
 }) {
   const { t } = useLanguage();
   const [values, setValues] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const submit = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave(values);
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={title}
       intro={t.formIntro}
-      onSubmit={() => onSave(values)}
+      onSubmit={() => void submit()}
       size={columns === 3 ? "lg" : "md"}
       footer={
-        <button className="btn btn-primary" type="submit">
+        <button className="btn btn-primary" type="submit" disabled={saving}>
           {submitLabel}
         </button>
       }
@@ -261,6 +338,7 @@ export function ResourceForm({
             key={field.key}
             field={field}
             value={values[field.key]}
+            values={values}
             onChange={(value) =>
               setValues((old) => ({ ...old, [field.key]: value }))
             }

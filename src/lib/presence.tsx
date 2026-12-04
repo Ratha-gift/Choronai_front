@@ -126,7 +126,13 @@ export function useAbandonedUsers(): Set<string> {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 3_000);
+    const timer = setInterval(() => {
+      // Nothing to expire while the tab is hidden or the list is empty.
+      if (document.hidden) return;
+      const stored = localStorage.getItem(KEY);
+      if (!stored || stored === "{}") return;
+      setNow(Date.now());
+    }, 3_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -214,10 +220,15 @@ export function useAbandonedMarker() {
       });
     };
 
-    let frame = 0;
+    // Rows change constantly while a table filters or re-renders; scan every
+    // 200 ms at most instead of re-reading every cell on each mutation.
+    let timer = 0;
     const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(scan);
+      if (timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        scan();
+      }, 200);
     };
 
     scan();
@@ -225,7 +236,7 @@ export function useAbandonedMarker() {
     observer.observe(document.body, { childList: true, subtree: true });
 
     return () => {
-      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
       observer.disconnect();
       document
         .querySelectorAll(`.${MARK}`)

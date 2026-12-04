@@ -76,6 +76,7 @@ const MODULES: {
     misc: [
       ["system", ["System Settings", "ប្រព័ន្ធ"]],
       ["pos", ["POS Settings", "POS"]],
+      ["mobile", ["Mobile App", "កម្មវិធីទូរស័ព្ទ"]],
       ["categories", ["Categories", "ប្រភេទ"]],
       ["currencies", ["Currencies", "រូបិយប័ណ្ណ"]],
       ["taxRates", ["Tax Rates", "អត្រាពន្ធ"]],
@@ -97,15 +98,16 @@ const MODULES: {
     label: ["Branch Access", "សិទ្ធិសាខា"],
     crud: false,
     // Without it, users only see the data of their own branch (People → Users).
+    // Each branch ticked here is one the group's users can be put in.
     misc: [["all", ["See all branches", "មើលគ្រប់សាខា"]]],
   },
 ];
 
-const keysOf = (module: (typeof MODULES)[number]) => [
+const keysOf = (module: (typeof MODULES)[number], extra: string[] = []) => [
   ...(module.crud === false ? [] : CRUD.map(([id]) => `${module.id}.${id}`)),
   ...module.misc.map(([id]) => `${module.id}.${id}`),
+  ...extra,
 ];
-const ALL_KEYS = MODULES.flatMap(keysOf);
 
 /** Ticks or clears a set of permissions; shows a dash when only some are on. */
 function CheckAll({
@@ -145,6 +147,17 @@ export function GroupPermissions({ groupId }: { groupId?: string }) {
   const group = groups.find((row) => row.id === groupId) ?? groups[0];
   const mayManageGroup = useMayManageGroup();
   const { can } = usePermissions();
+  const { rows: branches } = useCollection("branches");
+  const branchKeys = branches.map((row) => `branches.${String(row.id)}`);
+  const moduleKeys = (module: (typeof MODULES)[number]) =>
+    keysOf(module, module.id === "branches" ? branchKeys : []);
+  const allKeys = MODULES.flatMap(moduleKeys);
+  // "See all branches" lets a manager tick any branch, same as the server.
+  const mayTick = (key: string) =>
+    can(key) ||
+    (key.startsWith("branches.") &&
+      key !== "branches.all" &&
+      can("branches.all"));
   const [values, setValues] = useState<Record<string, boolean>>(
     (group && saved[group.id]) ?? {},
   );
@@ -161,7 +174,7 @@ export function GroupPermissions({ groupId }: { groupId?: string }) {
     setValues((old) => ({
       ...old,
       ...Object.fromEntries(
-        keys.filter((key) => !on || can(key)).map((key) => [key, on]),
+        keys.filter((key) => !on || mayTick(key)).map((key) => [key, on]),
       ),
     }));
   const selectAll = l(["Select all", "ជ្រើសទាំងអស់"]);
@@ -170,7 +183,7 @@ export function GroupPermissions({ groupId }: { groupId?: string }) {
       type="checkbox"
       aria-label={key}
       checked={!!values[key]}
-      disabled={readOnly || (!values[key] && !can(key))}
+      disabled={readOnly || (!values[key] && !mayTick(key))}
       onChange={() => setValues((old) => ({ ...old, [key]: !old[key] }))}
     />
   );
@@ -197,7 +210,7 @@ export function GroupPermissions({ groupId }: { groupId?: string }) {
               <th rowSpan={2}>
                 <label className="check-all-label">
                   <CheckAll
-                    keys={ALL_KEYS}
+                    keys={allKeys}
                     values={values}
                     onChange={setMany}
                     label={selectAll}
@@ -232,7 +245,7 @@ export function GroupPermissions({ groupId }: { groupId?: string }) {
                 <th scope="row" className="row-head">
                   <label className="check-all-label">
                     <CheckAll
-                      keys={keysOf(module)}
+                      keys={moduleKeys(module)}
                       values={values}
                       onChange={setMany}
                       label={`${selectAll}: ${l(module.label)}`}
@@ -253,6 +266,16 @@ export function GroupPermissions({ groupId }: { groupId?: string }) {
                         {l(label)}
                       </label>
                     ))}
+                    {module.id === "branches" &&
+                      branches.map((row) => (
+                        <label key={String(row.id)}>
+                          {box(`branches.${String(row.id)}`)}
+                          {l([
+                            String(row.name ?? ""),
+                            String(row.name_km ?? row.nameKm ?? row.name ?? ""),
+                          ])}
+                        </label>
+                      ))}
                   </div>
                 </td>
               </tr>

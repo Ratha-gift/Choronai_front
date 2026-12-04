@@ -71,8 +71,14 @@ export function summarize(
   ) as Record<string, number>;
   const sum = (rows: Row[], key: string) =>
     rows.reduce((total, row) => total + toNumber(row[key]), 0);
-  const refunds = sum(
-    saleReturns.filter((row) => inShift(register, row)),
+  const shiftReturns = saleReturns.filter((row) => inShift(register, row));
+  const refunds = sum(shiftReturns, "grandTotal");
+  // Only cash leaves the drawer; a card or bank refund is reversed on the
+  // card. The server keeps its expected cash the same way.
+  const cashRefunds = sum(
+    shiftReturns.filter(
+      (row) => !row.refundMethod || row.refundMethod === "Cash",
+    ),
     "grandTotal",
   );
   const cash = byMethod.Cash ?? 0;
@@ -82,8 +88,9 @@ export function summarize(
     discounts: sum(mine, "discount"),
     totalSales: sum(mine, "grandTotal"),
     refunds,
-    /** What should be in the drawer: opening cash + cash taken − refunds. */
-    expectedCash: toNumber(register.cashInHand) + cash - refunds,
+    cashRefunds,
+    /** What should be in the drawer: opening cash + cash taken − cash refunds. */
+    expectedCash: toNumber(register.cashInHand) + cash - cashRefunds,
     invoices: mine.length,
   };
 }

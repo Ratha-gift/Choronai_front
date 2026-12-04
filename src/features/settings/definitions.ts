@@ -4,7 +4,7 @@ import type { CollectionName } from "@/data/collections";
 export type SettingField = {
   key: string;
   label: Label;
-  type?: "text" | "number" | "select" | "password" | "email";
+  type?: "text" | "number" | "select" | "password" | "email" | "money";
   /** Static options [value, label]; or `collection` to list records. */
   options?: [string, Label][];
   collection?: { name: CollectionName; field: string };
@@ -397,8 +397,8 @@ export const SYSTEM_SECTIONS: SettingSection[] = [
     id: "awards",
     legend: ["Award Points", "ពិន្ទុរង្វាន់"],
     note: [
-      "Customers earn points for every amount spent (riel).",
-      "អតិថិជនទទួលពិន្ទុតាមចំនួនទឹកប្រាក់ដែលចំណាយ (រៀល)។",
+      "Customers earn points for every amount spent.",
+      "អតិថិជនទទួលពិន្ទុតាមចំនួនទឹកប្រាក់ដែលចំណាយ។",
     ],
     fields: [
       f(
@@ -406,10 +406,12 @@ export const SYSTEM_SECTIONS: SettingSection[] = [
         "Customer: each amount spent",
         "អតិថិជន៖ ចំណាយរាល់",
         10000,
+        { type: "money" },
       ),
       f("customerPoints", "is equal to award points", "ស្មើនឹងពិន្ទុ", 1),
       f("staffSale", "Staff: each amount in sale", "បុគ្គលិក៖ លក់បានរាល់", 0, {
         required: false,
+        type: "money",
       }),
       f("staffPoints", "is equal to award points", "ស្មើនឹងពិន្ទុ", 0, {
         required: false,
@@ -422,6 +424,10 @@ export const POS_SECTIONS: SettingSection[] = [
   {
     id: "config",
     legend: ["POS Configuration", "ការកំណត់ POS"],
+    note: [
+      "The POS PIN is asked from the sales staff before deleting an order. It is kept hashed; without a PIN, deleting an order is refused.",
+      "PIN POS ត្រូវបានសួរពីបុគ្គលិកលក់ មុនពេលលុបការកម្ម៉ង់។ រក្សាទុកជា hash។ បើគ្មាន PIN ការលុបត្រូវបដិសេធ។",
+    ],
     fields: [
       f("displayProducts", "Display Products", "ចំនួនទំនិញបង្ហាញ", 30),
       f("pinCode", "POS Pin Code (leave blank to keep)", "លេខកូដ POS (ទុកទទេ = រក្សាដដែល)", "", {

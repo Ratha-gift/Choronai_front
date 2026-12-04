@@ -210,8 +210,14 @@ const salePaid = col("paid", "Paid", "បានបង់", "money", {
 });
 const saleBalance = col("balance", "Balance", "នៅខ្វះ", "money", {
   total: true,
+  // Returned goods cancel part of the debt, exactly like View Payments.
   value: (row) =>
-    Math.max(0, Number(row.grandTotal ?? 0) - Number(row.paid ?? 0)),
+    Math.max(
+      0,
+      Number(row.grandTotal ?? 0) -
+        Number(row.paid ?? 0) -
+        Number(row.returned ?? 0),
+    ),
 });
 const paymentStatus = col(
   "paymentStatus",
@@ -253,8 +259,10 @@ export const transactionResources: ResourceDef[] = [
   {
     id: "sales/pos-sales",
     collection: "sales",
-
-  
+    // Only the Laravel API can remove a posted sale (it puts the stock, points
+    // and payments back). The local demo database refuses to delete sales, and
+    // the refused change then blocked every other save on that device.
+    canDelete: () => usesLaravel(),
     // Sales with a return are tinted pink, like open registers in Users.
     rowClassName: (row) => (Number(row.returned) > 0 ? "row-returned" : ""),
     // Footer breakdown: how many invoices have a return vs are simple.
@@ -327,11 +335,12 @@ export const transactionResources: ResourceDef[] = [
             },
           ]
         : []),
-      // The owner may re-cut any posted sale (the server reverses its stock and
-      // re-applies the edit, keeping the invoice number); everyone else corrects
-      // a posted sale with a return. A sale that already has a return is too
-      // tangled to re-cut, so it is left to Return Sale.
-      ...((isOwner() || (canPerform("sales.edit") && !usesLaravel())) &&
+      // The owner and admins with "Edit Sales" may re-cut any posted sale,
+      // including its date, reference, branch/warehouse and attached document;
+      // the server reverses the old stock/points, applies the edit, and logs
+      // every changed field. A sale that already has a return is too tangled
+      // to re-cut, so it is left to Return Sale.
+      ...((isOwner() || canPerform("sales.edit")) &&
       !(Number(row.returned) > 0)
         ? [
             {

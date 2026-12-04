@@ -51,6 +51,42 @@ test("shared workflow invariants", async (t) => {
       );
     },
   );
+  await t.test("sign-in upgrades an old SHA-256 password", () => {
+    const admin = server
+      .rowsOf(server.snapshot().data, "users")
+      .find((row) => row.username === "admin021")!;
+    assert.match(
+      String(admin.passwordHash),
+      /^pbkdf2\$200000\$[0-9a-f]{32}\$[0-9a-f]{64}$/,
+    );
+    // The salted hash verifies the same password on the next sign-in.
+    assert.ok(server.authenticate("admin021", "admin123", false));
+  });
+  await t.test("stored plaintext passwords are scrubbed", async () => {
+    const { stripPasswords } = await import("../src/lib/scrub");
+    const stored = {
+      queue: [
+        {
+          changes: {
+            "choronai-users-v1": [
+              {
+                id: "u1",
+                username: "srey",
+                password: "secret123",
+                passwordHash: "kept",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const { value, changed } = stripPasswords(stored);
+    assert.equal(changed, true);
+    const text = JSON.stringify(value);
+    assert.equal(text.includes("secret123"), false);
+    assert.equal(text.includes('"password"'), false);
+    assert.equal(text.includes("passwordHash"), true);
+  });
   await t.test("initialization is owner-only and happens once", () => {
     assert.throws(() =>
       server.commit(cashier, {
@@ -80,6 +116,21 @@ test("shared workflow invariants", async (t) => {
       assert.equal(server.snapshot().revision, first.revision);
     },
   );
+  await t.test("a save sends only the rows it changed", () => {
+    const before = server.snapshot();
+    const customers = server.rowsOf(before.data, "customers");
+    const added = { id: randomUUID(), name: "Patch only", phone: "010 101 010" };
+    server.commit(owner, {
+      id: randomUUID(),
+      revision: before.revision,
+      ops: {
+        "choronai-customers-v1": { rows: { upsert: [added], remove: [] } },
+      },
+    });
+    const after = server.rowsOf(server.snapshot().data, "customers");
+    assert.equal(after.length, customers.length + 1);
+    assert.ok(after.some((row) => row.id === added.id));
+  });
   await t.test(
     "cashiers cannot approve adjustments or change owner configuration",
     () => {
@@ -375,28 +426,39 @@ test("shared workflow invariants", async (t) => {
     },
   );
   await t.test(
-    "conflicting work remains recoverable and does not overwrite another device",
+    "conflicting work is rebased onto the other device's data instead of being blocked",
     async () => {
-      commit({}); // another device advanced the server revision
+      const other = {
+        id: randomUUID(),
+        name: "Other device test",
+        phone: "077777777",
+      };
+      // Another device added its own row and advanced the server revision.
+      commit({
+        "choronai-customers-v1": [
+          ...server.rowsOf(server.snapshot().data, "customers"),
+          other,
+        ],
+      });
       collections.addRow("customers", {
         name: "Conflicting test",
         phone: "088888888",
       });
       await sync.flush();
+      const rows = server.rowsOf(server.snapshot().data, "customers");
+      // This device's row is replayed on top of the newer server data...
       assert.equal(
-        server
-          .rowsOf(server.snapshot().data, "customers")
-          .some((row) => row.name === "Conflicting test"),
-        false,
+        rows.some((row) => row.name === "Conflicting test"),
+        true,
       );
-      assert.match(sync.pendingBackup(), /Conflicting test/);
-      await sync.resolveFromServer();
+      // ...without dropping the row the other device saved meanwhile.
       assert.equal(
-        collections
-          .getRows("customers")
-          .some((row) => row.name === "Conflicting test"),
-        false,
+        rows.some((row) => row.id === other.id),
+        true,
       );
+      // The rebased commit went through, so nothing stays queued.
+      assert.doesNotMatch(sync.pendingBackup(), /Conflicting test/);
+      assert.equal(sync.pendingItems().length, 0);
     },
   );
   sync.disconnectWorkspace();

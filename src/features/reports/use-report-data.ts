@@ -16,7 +16,13 @@ export type Movement = {
   product: Product;
   soldQty: number;
   soldAmount: number;
+  /** Cost of the goods sold, at the cost saved on each line. */
+  soldCost: number;
   saleReturnQty: number;
+  /** Money refunded for these goods. */
+  returnedAmount: number;
+  /** Cost of the returned goods (it comes back into stock). */
+  returnedCost: number;
   adjustIn: number;
   adjustOut: number;
   receivedQty: number;
@@ -29,7 +35,10 @@ const empty = (product: Product): Movement => ({
   product,
   soldQty: 0,
   soldAmount: 0,
+  soldCost: 0,
   saleReturnQty: 0,
+  returnedAmount: 0,
+  returnedCost: 0,
   adjustIn: 0,
   adjustOut: 0,
   receivedQty: 0,
@@ -82,8 +91,15 @@ export function useReportData() {
     each(sales, (move, line) => {
       move.soldQty += line.quantity;
       move.soldAmount += line.quantity * line.price;
+      // The cost saved with the sale; lines saved before that (0) fall back.
+      move.soldCost += (line.cost || productCost(move.product)) * line.quantity;
     });
-    each(saleReturns, (move, line) => (move.saleReturnQty += line.quantity));
+    each(saleReturns, (move, line) => {
+      move.saleReturnQty += line.quantity;
+      move.returnedAmount += line.quantity * line.price;
+      move.returnedCost +=
+        (line.cost || productCost(move.product)) * line.quantity;
+    });
     each(
       adjustments.filter((row) => appliedStock("adjustment", row)),
       (move, line) => {

@@ -26,7 +26,7 @@ export const formatNumber = (value: unknown, decimals = 0) =>
   });
 
 /** The smallest riel note in use: cash is rounded to it. */
-const RIEL_NOTE = 100;
+export const RIEL_NOTE = 100;
 // The small tolerance keeps 5100.0000001 (from dollar sums) at 5100.
 /** Riel to collect from the customer: 5,050 → 5,100. */
 export const rielDue = (riel: number) =>
@@ -77,6 +77,21 @@ export const formatMoney = (value: unknown) => {
     ? `$${formatNumber(toNumber(value) / rate, 2)}`
     : `${formatNumber(value)} ៛`;
 };
+
+/**
+ * A money amount for a CSV cell: the display currency, kept as a plain number
+ * so a spreadsheet can still add it up. Storage stays riel.
+ */
+export const exportMoney = (value: unknown) => {
+  const { code, rate } = displayCurrency();
+  const riel = toNumber(value);
+  return code === "USD"
+    ? Math.round((riel / rate) * 100) / 100
+    : Math.round(riel);
+};
+
+/** A CSV column title that says which currency its amounts are in. */
+export const moneyHeader = (label: string) => `${label} (${currencySymbol()})`;
 
 export const formatUsd = (riel: unknown, rate: number) =>
   `$${formatNumber(toNumber(riel) / (rate || 4100), 2)}`;

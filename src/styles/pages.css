@@ -435,6 +435,22 @@
   font-size: 64px;
   color: var(--primary);
 }
+/* Error boundary: inside the workspace shell, so it must not fill the window. */
+.error-page {
+  min-height: 60dvh;
+  padding: 24px;
+}
+.error-page p {
+  max-width: 520px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
 
 @media print {
   body * {

@@ -42,11 +42,13 @@ import {
   formatUsd,
   localDateTime,
   nextReference,
+  RIEL_NOTE,
   rielChange,
   rielDue,
   toNumber,
 } from "@/lib/format";
 import { useHydrated, useStored } from "@/lib/store";
+import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
 import { PaymentModal, type Payment } from "./payment-modal";
@@ -109,17 +111,58 @@ export function PosPage() {
 
 function PosScreen() {
   const { language, l, t } = useLanguage();
-  const [pos] = useSettings("pos");
-  // Removing items needs the POS PIN when one is set in POS Settings.
+  const [pos, setPos] = useSettings("pos");
+  // Deleting an order needs the shared POS PIN when one is set. Local/demo
+  // mode keeps a PBKDF2 hash; the Laravel server keeps the bcrypt hash and
+  // only says `hasPin`.
   const pin = String(pos.pinCode ?? "").trim();
+  const pinHash = String(pos.pinHash ?? "");
+  const pinSalt = String(pos.pinSalt ?? "");
+  const pinIterations = Number(pos.pinIterations) || 0;
+  // Older builds kept the PIN in clear on this device: replace it with a
+  // hash the first time the POS opens.
+  const pinUpgraded = useRef(false);
+  useEffect(() => {
+    if (pinUpgraded.current || !pin || pinHash) return;
+    pinUpgraded.current = true;
+    hashPin(pin)
+      .then((hashed) => {
+        try {
+          setPos({ ...pos, ...hashed, pinCode: "" });
+        } catch {
+          // Cannot write right now: keep the old value for this session.
+        }
+      })
+      .catch(() => {
+        // WebCrypto is unavailable (no HTTPS): remove the clear PIN so it is
+        // never kept, and deleting an order stays locked until a new PIN.
+        try {
+          setPos({ ...pos, pinCode: "" });
+        } catch {
+          // Same as above.
+        }
+      });
+  }, [pin, pinHash, pos, setPos]);
   const [pinRequest, setPinRequest] = useState<{
     reason: string;
     run: () => void;
   } | null>(null);
-  // With the Laravel server the PIN itself never reaches the browser (only
-  // hasPin); the PIN dialog then asks the server to check it.
-  const withPin = (reason: string, run: () => void) =>
-    pinRequired ? setPinRequest({ reason, run }) : run();
+  // A cashier without a PIN cannot delete an order at all: fail closed, as
+  // the shared PIN is the only lock on that action.
+  const withPin = (reason: string, run: () => void) => {
+    if (!pinRequired) {
+      if (isCashier)
+        notify(
+          l([
+            "Set a POS PIN in Settings first. Deleting an order is locked without one.",
+            "សូមកំណត់ PIN នៅក្នុងការកំណត់ជាមុន។ បើគ្មាន PIN មិនអាចលុបការកម្ម៉ង់បានទេ។",
+          ]),
+        );
+      else run();
+      return;
+    }
+    setPinRequest({ reason, run });
+  };
   const [system] = useSettings("system");
   const [logo] = useStored(LOGO_KEY, NO_LOGO);
   const { products } = useProducts();
@@ -137,7 +180,9 @@ function PosScreen() {
   );
   // Only the sale (cashier) group is asked for the PIN; managers and admins
   // remove items without it.
-  const pinRequired = isCashier && (Boolean(pin) || Boolean(pos.hasPin));
+  const pinRequired =
+    isCashier &&
+    (Boolean(pin) || Boolean(pinHash) || Boolean(pos.hasPin));
   const router = useRouter();
   const hydrated = useHydrated();
   const username = session?.username ?? "";
@@ -187,6 +232,10 @@ function PosScreen() {
   const perPage = Math.max(6, toNumber(pos.displayProducts) || 30);
   const warehouseId = String(
     warehouses.rows.find((row) => row.name === warehouse)?.id ?? "",
+  );
+  // Group-limited promotions only apply at warehouses in that price group.
+  const priceGroup = String(
+    warehouses.rows.find((row) => row.name === warehouse)?.priceGroup ?? "",
   );
   // Products come from the database (Laravel) with an offline cache.
   const gridCatalog = usePosCatalog(
@@ -268,7 +317,7 @@ function PosScreen() {
       );
       return false;
     }
-    cart.add(product, quantity);
+    cart.add(product, quantity, priceGroup);
     return true;
   }
 
@@ -503,6 +552,12 @@ function PosScreen() {
     }
     const { totals } = cart;
     const date = new Date(payment.date).toISOString();
+    // The charge goes up to the 100 ៛ note, the change comes down to it; the
+    // server recomputes and stores both in the same way.
+    const charge = rielDue(totals.payable);
+    const changeBeforeRounding = Math.max(0, payment.tendered - charge);
+    const changeDue = rielChange(changeBeforeRounding);
+    const paid = Math.min(payment.paidRiel, charge);
     const reference = nextReference(
       // Each branch can number its invoices with its own prefix (INV8/...); a
       // per-device code keeps the number unique so two tills offline never pick
@@ -532,14 +587,19 @@ function PosScreen() {
         ? cart.adjustments.discount
         : undefined,
       shipping: totals.shipping,
-      grandTotal: totals.payable,
-      paid: payment.paidRiel,
+      totalBeforeRounding: totals.payable,
+      rounding: charge - totals.payable,
+      grandTotal: charge,
+      paid,
+      tendered: payment.tendered,
+      changeBeforeRounding,
+      changeDue,
       returned: 0,
-      balance: totals.payable - payment.paidRiel,
+      balance: charge - paid,
       paymentStatus:
-        payment.paidRiel >= totals.payable
+        paid >= charge
           ? "paid"
-          : payment.paidRiel > 0
+          : paid > 0
             ? "partial"
             : "due",
       status: "completed",
@@ -572,14 +632,14 @@ function PosScreen() {
     const spent = toNumber(system.customerSpent);
     const points =
       spent > 0
-        ? Math.floor(totals.payable / spent) * toNumber(system.customerPoints)
+        ? Math.floor(charge / spent) * toNumber(system.customerPoints)
         : 0;
     postPoints({
       eventId: `sale:${record.id}`,
       cardId: member?.id,
       customerId: String(record.customerId ?? ""),
       points,
-      spent: totals.payable,
+      spent: charge,
       kind: "earn",
       reference: record.reference,
     });
@@ -602,7 +662,7 @@ function PosScreen() {
     setPanel(null);
     notify(l(["Sale completed", "ការលក់បានបញ្ចប់"]));
     if (pos.afterSalePage !== "pos")
-      setReceipt({ ...record, paid: payment.tendered });
+      setReceipt(record);
     searchRef.current?.focus();
   }
 
@@ -917,10 +977,14 @@ function PosScreen() {
                         }}
                       >
                         {product.sku} - {product.name}{" "}
-                        {promotionActive(product) ? (
+                        {promotionActive(product, undefined, priceGroup) ? (
                           <>
                             <s>{formatMoney(product.price)}</s>{" "}
-                            <b>{formatMoney(activePrice(product))}</b>
+                            <b>
+                              {formatMoney(
+                                activePrice(product, undefined, priceGroup),
+                              )}
+                            </b>
                           </>
                         ) : (
                           <b>{formatMoney(product.price)}</b>
@@ -963,7 +1027,12 @@ function PosScreen() {
                 <div key={line.productId} className="cart-line">
                   <span className="cart-thumb" aria-hidden="true">
                     {product?.image ? (
-                      <img src={product.image} alt="" />
+                      <img
+                        src={product.image}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
                     ) : (
                       line.name.trim().charAt(0).toUpperCase()
                     )}
@@ -1121,7 +1190,7 @@ function PosScreen() {
           <div className="pos-payable">
             <span>{t.totalPayable}</span>
             <div>
-              <strong>{formatMoney(cart.totals.payable)}</strong>
+              <strong>{formatMoney(rielDue(cart.totals.payable))}</strong>
             </div>
           </div>
           <div className="pos-actions">
@@ -1256,7 +1325,12 @@ function PosScreen() {
                   >
                     <span className="pos-card-image">
                       {product.image ? (
-                        <img src={product.image} alt="" />
+                        <img
+                          src={product.image}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        />
                       ) : (
                         <span className="pos-initial">
                           {product.name.trim().charAt(0).toUpperCase()}
@@ -1271,12 +1345,14 @@ function PosScreen() {
                     <span className="pos-card-info">
                       <span className="pos-card-name">{product.name}</span>
                       <span className="pos-card-price">
-                        {promotionActive(product) && (
+                        {promotionActive(product, undefined, priceGroup) && (
                           <s className="pos-card-old-price">
                             {formatMoney(product.price)}
                           </s>
                         )}{" "}
-                        {formatMoney(activePrice(product))}
+                        {formatMoney(
+                          activePrice(product, undefined, priceGroup),
+                        )}
                         {WEIGHT_UNITS.includes(productUnit(product))
                           ? `/${productUnit(product)}`
                           : ""}
@@ -1336,6 +1412,7 @@ function PosScreen() {
             product={selectedProduct}
             cart={cart}
             rate={rate}
+            priceGroup={priceGroup}
             onAdd={(quantity, productDiscount) => {
               if (!addLine(selectedProduct, quantity)) return false;
               cart.setProductDiscount(selectedProduct.id, productDiscount);
@@ -1371,6 +1448,9 @@ function PosScreen() {
       {pinRequest && (
         <PinModal
           pin={pin}
+          pinHash={pinHash}
+          pinSalt={pinSalt}
+          pinIterations={pinIterations}
           reason={pinRequest.reason}
           onCancel={() => setPinRequest(null)}
           onSuccess={() => {
@@ -1383,7 +1463,7 @@ function PosScreen() {
         <PaymentModal
           open
           onClose={() => setPanel(null)}
-          payable={cart.totals.payable}
+          payable={rielDue(cart.totals.payable)}
           itemCount={cart.totals.count}
           rate={rate}
           defaultBranch={currentBranch}
@@ -1443,7 +1523,12 @@ function PosScreen() {
                         </button>
                         <button
                           className="btn btn-danger btn-xs"
-                          onClick={() => suspended.remove([row.id])}
+                          onClick={() =>
+                            withPin(
+                              `${t.delete}: ${String(row.customer || row.note || row.total)}`,
+                              () => suspended.remove([row.id]),
+                            )
+                          }
                         >
                           {t.delete}
                         </button>
@@ -1634,7 +1719,7 @@ function AdjustModal({
             aria-label={`${title} (${symbol})`}
             value={draft.shipping / money.rate}
             onChange={(next) =>
-              setDraft({ ...draft, shipping: next * money.rate })
+              setDraft({ ...draft, shipping: Math.round(next * money.rate) })
             }
           />
           <span className="input-group-addon">{symbol}</span>
@@ -1667,7 +1752,7 @@ function AdjustModal({
                   ...draft,
                   discount: draft.discountPercent
                     ? Math.min(100, Math.max(0, next))
-                    : Math.max(0, next * money.rate),
+                    : Math.max(0, Math.round(next * money.rate)),
                 })
               }
             />
@@ -1723,11 +1808,14 @@ function ProductSalePanel({
   product,
   cart,
   rate,
+  priceGroup,
   onAdd,
 }: {
   product: Product | null;
   cart: ReturnType<typeof useCart>;
   rate: number;
+  /** Warehouse price group; group-limited promotions only apply here. */
+  priceGroup?: string;
   /** productDiscount: a percentage, or riel off this line. */
   onAdd: (
     quantity: number,
@@ -1758,7 +1846,7 @@ function ProductSalePanel({
   const [replaceOnNextKey, setReplaceOnNextKey] = useState(true);
   const unit = product ? productUnit(product) : "";
   const quantityValue = toNumber(quantity);
-  const unitPrice = product ? activePrice(product) : 0;
+  const unitPrice = product ? activePrice(product, undefined, priceGroup) : 0;
   const qty = Math.max(0, quantityValue);
   const typedDiscount = Math.max(0, toNumber(productDiscount));
   // The discount is taken off the original unit price, never off the small
@@ -1974,6 +2062,9 @@ export function Receipt({
         | "total"
         | "paymentMethod"
         | "payments"
+        | "tendered"
+        | "changeDue"
+        | "returned"
       >
     > & { pointsBalance?: number; pointsEarned?: number };
   onClose: () => void;
@@ -2019,13 +2110,12 @@ export function Receipt({
       window.clearTimeout(timer);
     };
   }, [autoPrint]);
-  const change = record.paid - record.grandTotal;
+  const rawChange = Math.max(0, record.paid - record.grandTotal);
   const paidInFull = record.paid >= record.grandTotal;
-  // Cash in riel goes by the 100 ៛ note: change is rounded down, and what was
-  // paid is rounded up the same way the Grand Total (KHR) is, so a full
-  // payment shows the same riel on both lines (not 34,600 vs 34,700).
-  const changeRiel = rielChange(Math.max(0, change));
-  const paidRiel = rielDue(record.paid);
+  // Cash in riel goes by the 100 ៛ note: the server records what was handed
+  // over and the rounded-down change; older sales fall back to paid − total.
+  const changeRiel = record.changeDue ?? rielChange(rawChange);
+  const tendered = record.tendered ?? record.paid + rawChange;
   const productDiscountAmount = (line: LineItem) => {
     const discount = line.productDiscount;
     if (!discount) return 0;
@@ -2047,10 +2137,19 @@ export function Receipt({
     toNumber(record.discount) - productDiscountTotal,
   );
   const returns = returnedItems ?? [];
-  const returnedTotal = returns.reduce(
+  const grossReturned = returns.reduce(
     (sum, line) => sum + line.quantity * line.price,
     0,
   );
+  // The money actually given back is net of the sale's order discount; it is
+  // kept on the sale as `returned` (server and browser write the same value).
+  // The returned lines keep the invoice prices, so their totals are prorated.
+  const returnedTotal = toNumber(record.returned) || grossReturned;
+  const returnFactor = grossReturned > 0 ? returnedTotal / grossReturned : 1;
+  const net = Math.max(0, record.grandTotal - returnedTotal);
+  // Cash is rounded to the 100 ៛ note, so a full return can leave less than
+  // one note: that is rounding dust, not an amount the customer still owes.
+  const netTotal = net < RIEL_NOTE ? 0 : net;
   return (
     <Modal
       open
@@ -2164,20 +2263,29 @@ export function Receipt({
                 <tr className="receipt-returned-head">
                   <td colSpan={5}>{l(["Returned Items", "ទំនិញបានត្រឡប់"])}</td>
                 </tr>
-                {returns.map((line, i) => (
-                  <tr key={`r${i}`} className="receipt-returned">
-                    <td>{record.items.length + i + 1}</td>
-                    <td>{line.name}</td>
-                    <td className="num">
-                      -{formatNumber(line.quantity, 3)}
-                      {line.unit && <small>{line.unit}</small>}
-                    </td>
-                    <td className="num">{formatMoney(line.price)}</td>
-                    <td className="num">
-                      -{formatMoney(line.quantity * line.price)}
-                    </td>
-                  </tr>
-                ))}
+                {returns.map((line, i) => {
+                  const gross = line.quantity * line.price;
+                  const refund = gross * returnFactor;
+                  return (
+                    <tr key={`r${i}`} className="receipt-returned">
+                      <td>{record.items.length + i + 1}</td>
+                      <td>{line.name}</td>
+                      <td className="num">
+                        -{formatNumber(line.quantity, 3)}
+                        {line.unit && <small>{line.unit}</small>}
+                      </td>
+                      <td className="num">{formatMoney(line.price)}</td>
+                      <td className="num">
+                        -{formatMoney(refund)}
+                        {gross > refund && (
+                          <small className="receipt-discount">
+                            -{formatMoney(gross - refund)}
+                          </small>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </>
             )}
           </tbody>
@@ -2250,10 +2358,7 @@ export function Receipt({
                   <td colSpan={4}>{l(["Net Total", "សរុបសុទ្ធ"])} (USD)</td>
                   <td className="num">
                     <b className="receipt-grand">
-                      {formatUsd(
-                        Math.max(0, record.grandTotal - returnedTotal),
-                        rate,
-                      )}
+                      {formatUsd(netTotal, rate)}
                     </b>
                   </td>
                 </tr>
@@ -2269,12 +2374,12 @@ export function Receipt({
                     </div>
                     <div>
                       <span>{l(["Amount", "ចំនួន"])}</span>
-                      <b>{formatUsd(record.paid, rate)}</b>
-                      <small>{riel(paidRiel)}</small>
+                      <b>{formatUsd(tendered, rate)}</b>
+                      <small>{riel(tendered)}</small>
                     </div>
                     <div>
                       <span>{l(["Change", "ប្រាក់អាប់"])}</span>
-                      <b>{formatUsd(changeRiel > 0 ? change : 0, rate)}</b>
+                      <b>{formatUsd(changeRiel, rate)}</b>
                       <small>{riel(changeRiel)}</small>
                     </div>
                   </div>

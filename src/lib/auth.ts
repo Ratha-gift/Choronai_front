@@ -2,7 +2,7 @@
 import { getRows } from "@/data/collections";
 import type { Row } from "@/data/types";
 import { readStored, useStored, writeStored } from "./store";
-import { sha256 } from "./sha256";
+import { hashLocalPassword } from "./pbkdf2";
 import { markSignedIn } from "./activity";
 import {
   connectWorkspace,
@@ -28,9 +28,6 @@ export type Session = {
 const SESSION_KEY = "choronai-session-v1";
 const NO_SESSION: Session | null = null;
 
-export const hashPassword = (username: string, password: string) =>
-  sha256(`choronai:${username.trim().toLowerCase()}:${password}`);
-
 const valid = (session: Session | null) =>
   session && session.expiresAt > Date.now() ? session : null;
 
@@ -49,7 +46,12 @@ export const isOwner = () =>
   String(valid(readStored(SESSION_KEY, NO_SESSION))?.group).toLowerCase() ===
   "owner";
 
-export type LoginResult = "ok" | "invalid" | "inactive" | "unavailable";
+export type LoginResult =
+  | "ok"
+  | "invalid"
+  | "inactive"
+  | "throttled"
+  | "unavailable";
 
 export async function login(
   username: string,
@@ -74,6 +76,7 @@ export async function login(
     if (!apiResponse.ok) {
       await fetch("/api/session", { method: "DELETE" }).catch(() => {});
       if (apiResponse.status === 403) return "inactive";
+      if (apiResponse.status === 429) return "throttled";
       return apiResponse.status >= 500 ? "unavailable" : "invalid";
     }
     const { session } = await apiResponse.json();
@@ -100,16 +103,24 @@ export const logout = async () => {
 };
 
 /**
- * Turns the form's plain `password` into `passwordHash`. Returns an error
- * message key when the user record is not acceptable.
+ * Turns the form's plain `password` into what the user row stores. Returns an
+ * error message key when the user record is not acceptable.
+ *
+ * With the Laravel server the values carry no password at all: the plaintext
+ * is returned beside them and handed to PUT users/{user}/password, so it never
+ * enters the synced collection or the browser's saved outbox.
  */
 export type UserError = "usernameTaken" | "passwordRequired" | "passwordShort";
 
-export function prepareUser(
+export type PreparedUser =
+  | { error: UserError }
+  | { values: Record<string, unknown>; password?: string };
+
+export async function prepareUser(
   values: Record<string, unknown>,
   existing?: Row,
-): { values: Record<string, unknown> } | { error: UserError } {
-  const { password, ...rest } = values as Record<string, unknown>;
+): Promise<PreparedUser> {
+  const { password, ...rest } = values;
   const username = String(rest.username ?? "")
     .trim()
     .toLowerCase();
@@ -122,17 +133,9 @@ export function prepareUser(
   const text = String(password ?? "");
   if (!text && !existing) return { error: "passwordRequired" };
   if (text && text.length < 6) return { error: "passwordShort" };
+  if (!text) return { values: { ...rest, username } };
+  if (usesLaravel()) return { values: { ...rest, username }, password: text };
   return {
-    values: {
-      ...rest,
-      username,
-      // Laravel stores its own bcrypt hash, so it gets the password once
-      // (the next sync replaces this row with one without it).
-      ...(text
-        ? usesLaravel()
-          ? { password: text }
-          : { passwordHash: hashPassword(username, text) }
-        : {}),
-    },
+    values: { ...rest, username, passwordHash: await hashLocalPassword(text) },
   };
 }

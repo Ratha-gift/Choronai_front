@@ -3,9 +3,7 @@ import { useState } from "react";
 import { Icon } from "@/components/icons";
 import { NumberInput } from "@/components/ui/fields";
 import { Modal } from "@/components/ui/modal";
-import { Select, NativeSelect } from "@/components/ui/select";
-import { usePermissions } from "@/features/settings/permissions";
-import { useCollection } from "@/data/collections";
+import { Select } from "@/components/ui/select";
 import { useLanguage } from "@/i18n";
 import {
   formatUsd,
@@ -67,7 +65,8 @@ function splitPayment(rows: PayRow[], rate: number, payable: number) {
     ...rows.filter((row) => row.method === "Cash"),
   ];
   for (const row of ordered) {
-    const amount = Math.min(value(row), owed);
+    // Stored amounts are whole riel: a dollar row at 4,150 gives decimals.
+    const amount = Math.round(Math.min(value(row), owed));
     if (amount <= 0) continue;
     owed -= amount;
     const same = parts.find((part) => part.method === row.method);
@@ -96,11 +95,7 @@ export function PaymentModal({
   onSubmit: (payment: Payment) => void;
 }) {
   const { l, t } = useLanguage();
-  const branches = useCollection("branches");
-  // Cashiers without "See all branches" can only sell for their own branch.
-  const ownBranch = usePermissions().branch;
   const [date, setDate] = useState(localDateTime);
-  const [branch, setBranch] = useState(defaultBranch);
   // Dollars first, like WeERP: the first row starts with the total in USD.
   const [rows, setRows] = useState<PayRow[]>([
     { method: METHODS[0], riel: 0, usd: toUsd(payable, rate) },
@@ -152,14 +147,14 @@ export function PaymentModal({
         const parts = notPaid ? [] : splitPayment(rows, rate, payable);
         onSubmit({
           date,
-          branch,
+          branch: defaultBranch,
           method: notPaid
             ? NOT_PAID
             : parts.length > 1
               ? "Mixed"
               : (parts[0]?.method ?? rows[0].method),
           parts,
-          paidRiel: Math.min(paying, payable),
+          paidRiel: Math.round(Math.min(paying, payable)),
           tendered: paying,
           saleNote,
           staffNote,
@@ -190,18 +185,15 @@ export function PaymentModal({
             </label>
             <label className="field">
               <span className="field-label">{t.branch} *</span>
-              <NativeSelect
+              {/* The branch follows the warehouse the till sells from: stock
+                  leaves that warehouse, so selling "for" another branch would
+                  put the sale in one branch's report and the stock in another. */}
+              <input
                 className="form-control"
-                value={ownBranch ?? branch}
-                disabled={!!ownBranch}
-                onChange={(event) => setBranch(event.target.value)}
-              >
-                {branches.rows
-                  .filter((row) => !ownBranch || String(row.name) === ownBranch)
-                  .map((row) => (
-                    <option key={row.id}>{String(row.name)}</option>
-                  ))}
-              </NativeSelect>
+                readOnly
+                value={defaultBranch}
+                aria-label={t.branch}
+              />
             </label>
             <textarea
               className="form-control"

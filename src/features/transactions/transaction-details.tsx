@@ -13,8 +13,8 @@ export function TransactionDetails({ row }: { row: Row }) {
     record.items.some((line) => line.price > 0) &&
     !record.items.some((line) => line.type);
   const party = record.customer ?? record.supplier;
-  // Stock adjustments: a signed change per line, shown as Current → Quantity →
-  // Balance with an Over Stock / Loss Stock status.
+  // Stock adjustments: the typed count is the stock kept (no addition), shown
+  // as Current → Quantity → Balance with an Over Stock / Loss Stock status.
   const isAdjustment = record.items.some((line) => line.type);
   const signedDelta = (line: LineItem) =>
     line.type === "subtraction" ? -line.quantity : line.quantity;
@@ -111,7 +111,7 @@ export function TransactionDetails({ row }: { row: Row }) {
                     )}
                   </td>
                   <td className="align-right">
-                    {before !== undefined ? formatNumber(before, 3) : "—"}{" "}
+                    {before !== undefined ? formatNumber(counted, 3) : "—"}{" "}
                     <span className="unit">{line.unit}</span>
                   </td>
                   <td className="align-right">

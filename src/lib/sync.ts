@@ -3,6 +3,7 @@ import { makeId } from "./format";
 import { useSyncExternalStore } from "react";
 import { SEED } from "@/data/seed";
 import { applyRemote } from "./store";
+import { scrubStoredPasswords } from "./scrub";
 import { notify } from "./toast";
 import { idbGet, idbLoadAll, idbRemove, idbSet } from "./idb";
 
@@ -81,6 +82,7 @@ const sharedKeys = new Set([
   "choronai-next-price-history-v1",
   "choronai-system-settings-v1",
   "choronai-pos-settings-v1",
+  "choronai-mobile-settings-v1",
   "choronai-permissions-v1",
   "choronai-logo-v1",
 ]);
@@ -258,6 +260,9 @@ export async function flush() {
   }
 }
 export async function connectWorkspace(user: string, owner: boolean) {
+  // Drop any plaintext password an older build left in localStorage before
+  // the saved outbox is read (and could be sent again).
+  scrubStoredPasswords();
   if (
     username &&
     username !== user &&
@@ -449,9 +454,24 @@ export async function resolveFromServer() {
   persist();
   emit("synced");
 }
+/** Pending changes leave the browser as a file: never include credentials. */
+function withoutPinFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutPinFields);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([field]) => !/password|pin/i.test(field))
+        .map(([field, nested]) => [field, withoutPinFields(nested)]),
+    );
+  return value;
+}
 export function pendingBackup() {
   seal();
-  return JSON.stringify({ username, revision, queue }, null, 2);
+  return JSON.stringify(
+    withoutPinFields({ username, revision, queue }),
+    null,
+    2,
+  );
 }
 /** The queued (and in-progress) changes waiting to reach the server, for the
  *  Offline-data modal. Each entry lists the collection keys it touches. */

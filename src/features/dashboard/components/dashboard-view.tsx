@@ -86,9 +86,8 @@ export function DashboardView() {
   const iso = (date: Date) =>
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   const now = new Date();
-  const [from, setFrom] = useState(
-    iso(new Date(now.getFullYear(), now.getMonth(), 1)),
-  );
+  // The dashboard opens on today; wider ranges are one click away.
+  const [from, setFrom] = useState(iso(now));
   const [to, setTo] = useState(iso(now));
   const setRange = (start: Date, end: Date) => {
     setFrom(iso(start));

@@ -113,7 +113,10 @@ function ProductDetails({
       ? [
           [
             l(["Promotion", "ប្រូម៉ូសិន"]),
-            `${formatMoney(product.promotion.price)} (${formatDate(product.promotion.start)} – ${formatDate(product.promotion.end)})`,
+            `${formatMoney(product.promotion.price)} (${formatDate(product.promotion.start)} – ${formatDate(product.promotion.end)})` +
+              (product.promotion.group
+                ? ` · ${product.promotion.group}`
+                : ` · ${l(["All price groups", "គ្រប់ក្រុមតម្លៃ"])}`),
           ] as [string, string],
         ]
       : []),

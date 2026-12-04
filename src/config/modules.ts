@@ -114,6 +114,12 @@ export const groups: NavGroup[] = [
         items: [
           m("sales/member-cards", "Member Cards", "កាតសមាជិក", "card"),
           m("people/customer-vip", "Customer VIP", "អតិថិជន VIP", "users"),
+          m(
+            "people/customer-accounts",
+            "Mobile Accounts",
+            "គណនីកម្មវិធីទូរស័ព្ទ",
+            "key",
+          ),
         ],
       },
       m("people/suppliers", "Suppliers", "អ្នកផ្គត់ផ្គង់", "users"),
@@ -128,6 +134,7 @@ export const groups: NavGroup[] = [
       m("settings/system", "System Settings", "ការកំណត់ប្រព័ន្ធ", "cog"),
       m("settings/pos", "POS Settings", "ការកំណត់ POS", "grid"),
       m("settings/logo", "Change Logo", "ប្ដូរឡូហ្គោ", "upload"),
+      m("settings/mobile", "Mobile App", "កម្មវិធីទូរស័ព្ទ", "image"),
       m("settings/branches", "Branches", "សាខា", "chart"),
       m("settings/warehouses", "Warehouses", "ឃ្លាំង", "building"),
       m("settings/categories", "Categories", "ប្រភេទមុខទំនិញ", "folder"),

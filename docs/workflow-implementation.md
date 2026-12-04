@@ -19,7 +19,10 @@ The database is created lazily at `.data/choronai.sqlite`. Override it with `CHO
 
 ## First sign-in and migration
 
-1. Start the server and sign in as the seeded owner `admin021` / `admin123` for initial setup. The server starts from the existing sample accounts.
+> Local demo server only (Next.js + SQLite). Production runs the Laravel
+> backend, whose seeder prints a one-time random password instead.
+
+1. Start the server and sign in as the seeded demo owner `admin021` / `admin123` for initial setup. The server starts from the existing sample accounts.
 2. On the first owner connection, recognized Choronai data from that browser is imported once into the empty shared database. A separate browser backup is retained under `choronai-migration-backup`.
 3. After initialization, the server is authoritative for shared data. Other devices use the imported users and passwords. If the browser had a changed owner password, the imported password takes effect for subsequent logins.
 4. Review the imported branches, warehouses, users and opening stock before normal use.
@@ -42,7 +45,7 @@ This provides server-backed persistence and checks for the implemented workflows
 
 Synchronous UI updates belonging to a workflow are grouped into an atomic server batch. Pending batches and drafts are kept in browser storage. A previously authenticated browser with cached data can continue offline, and retries resume when connectivity returns. New sign-in requires the server. Pending work from an earlier tab is recoverable when the same user reconnects.
 
-If another device has changed the shared revision, the app blocks further writes and shows a conflict panel. Download the pending-work JSON, then load the server version and re-enter/reconcile the affected work. The original pending data is also retained as a local conflict backup. The app deliberately does not guess how to merge conflicting stock, money or points changes. A network loss after server commit is safe to retry using the same commit ID.
+If another device has changed the shared revision, the app rebases: it reads the newer snapshot, replays each queued commit's own added, changed and removed rows (or settings fields) on top of it, and sends again, up to three times if devices keep racing. Neither device's unrelated rows are lost. When both devices changed the same row, the queued commit's version of that row is applied last; stock, money and points rows are not summed or otherwise guessed. A queued commit that has no row-level patch (an outbox saved by an older version, or the first import) cannot be replayed: the app then blocks further writes and shows a conflict panel. Download the pending-work JSON, load the server version, and re-enter/reconcile the affected work; the original pending data is also retained as a local conflict backup. A network loss after server commit is safe to retry using the same commit ID.
 
 For multiple devices, all browsers must connect to this same server/database. Cloud hosting has not been configured or deployed.
 

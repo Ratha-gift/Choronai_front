@@ -12,11 +12,14 @@ import { adjustStock } from "@/features/products/store";
 import { useSettings } from "@/features/settings/store";
 import { useLanguage } from "@/i18n";
 import {
+  currencySymbol,
   formatMoney,
   formatNumber,
+  fromTyped,
   localDateTime,
   nextReference,
   toNumber,
+  toTyped,
 } from "@/lib/format";
 import { useHydrated } from "@/lib/store";
 import { notify } from "@/lib/toast";
@@ -117,20 +120,24 @@ export function ReturnForm() {
   }, [hydrated, preset]);
 
   // The sale's order discount and tax are shared out by value returned.
-  const total = lines.reduce(
-    (sum, line) => sum + line.price * line.quantity,
-    0,
+  const total = Math.round(
+    lines.reduce((sum, line) => sum + line.price * line.quantity, 0),
   );
   const share = sale && toNumber(sale.total) > 0 ? total / sale.total : 0;
   const discount = Math.round(toNumber(sale?.discount) * share);
   const orderTax = Math.round(toNumber(sale?.orderTax) * share);
-  const shipping = toNumber(form.shipping);
-  const surcharge = toNumber(form.surcharge);
-  const returnAmount = Math.max(
-    0,
-    total - discount + orderTax + shipping - surcharge,
-  );
+  const shipping = Math.round(toNumber(form.shipping));
+  const surcharge = Math.round(toNumber(form.surcharge));
   const counted = lines.filter((line) => line.quantity > 0);
+  // Everything comes back: the refund is the money still paid on the sale, so
+  // the 100 ៛ cash rounding charged at the till is returned as well (the same
+  // rule as SaleService::createReturn).
+  const complete =
+    lines.length > 0 &&
+    lines.every((line) => round(line.quantity) >= round(line.sold));
+  const returnAmount = complete
+    ? Math.max(0, toNumber(sale?.paid) - toNumber(sale?.returned))
+    : Math.max(0, total - discount + orderTax + shipping - surcharge);
 
   function save() {
     if (!sale) {
@@ -239,23 +246,29 @@ export function ReturnForm() {
             />
           </Field>
           <Field label={t.shipping}>
-            <NumberInput
-              className="form-control"
-              min="0"
-              value={form.shipping}
-              onChange={(next) => set({ shipping: next })}
-            />
+            <div className="input-group">
+              <NumberInput
+                className="form-control"
+                min="0"
+                value={toTyped(form.shipping)}
+                onChange={(next) => set({ shipping: fromTyped(next) })}
+              />
+              <span className="input-group-addon">{currencySymbol()}</span>
+            </div>
           </Field>
           <Field
             label={l(["Return Surcharge", "ថ្លៃសេវាត្រឡប់"])}
             hint={l(["Fee kept from the refund.", "ថ្លៃដែលកាត់ពីប្រាក់សងវិញ។"])}
           >
-            <NumberInput
-              className="form-control"
-              min="0"
-              value={form.surcharge}
-              onChange={(next) => set({ surcharge: next })}
-            />
+            <div className="input-group">
+              <NumberInput
+                className="form-control"
+                min="0"
+                value={toTyped(form.surcharge)}
+                onChange={(next) => set({ surcharge: fromTyped(next) })}
+              />
+              <span className="input-group-addon">{currencySymbol()}</span>
+            </div>
           </Field>
           <Field label={t.attachDocument}>
             <div className="file-input">

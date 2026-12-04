@@ -33,6 +33,10 @@ const ERRORS: Record<Exclude<LoginResult, "ok">, Label> = {
     "This account is inactive. Ask the shop owner to activate it.",
     "គណនីនេះត្រូវបានបិទ។ សូមស្នើម្ចាស់ហាងឱ្យបើកវិញ។",
   ],
+  throttled: [
+    "Too many sign-in attempts. Wait a minute and try again.",
+    "ព្យាយាមចូលច្រើនដងពេក។ សូមរង់ចាំ ១ នាទីហើយព្យាយាមម្តងទៀត។",
+  ],
 };
 
 export function LoginScreen() {
@@ -78,7 +82,13 @@ export function LoginScreen() {
         <LanguageMenu />
       </div>
 
-      <form className="login-card" onSubmit={submit} noValidate>
+      {/* Chrome iOS autofill stamps __gcruniqueid on every field. */}
+      <form
+        className="login-card"
+        onSubmit={submit}
+        noValidate
+        suppressHydrationWarning
+      >
         <span className="login-logo">
           <img src={logo || DEFAULT_LOGO} alt={siteName} />
         </span>
@@ -98,6 +108,7 @@ export function LoginScreen() {
             <input
               autoFocus
               required
+              suppressHydrationWarning
               name="username"
               autoComplete="username"
               autoCapitalize="none"
@@ -117,6 +128,7 @@ export function LoginScreen() {
           <div className="login-input">
             <input
               required
+              suppressHydrationWarning
               name="password"
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
@@ -145,6 +157,7 @@ export function LoginScreen() {
         <label className="login-remember">
           <input
             type="checkbox"
+            suppressHydrationWarning
             checked={remember}
             onChange={() => setRemember((value) => !value)}
           />

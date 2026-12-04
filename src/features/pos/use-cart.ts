@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import type { LineItem } from "@/data/types";
 import { activePrice } from "@/features/products/promotion";
-import { productUnit } from "@/features/products/store";
+import { productCost, productUnit } from "@/features/products/store";
 import type { Product } from "@/features/products/types";
 import { toNumber } from "@/lib/format";
 import { useStored } from "@/lib/store";
@@ -56,7 +56,7 @@ export function useCart(cashier: string) {
     NO_DISCOUNTS,
   );
 
-  const add = (product: Product, quantity = 1) =>
+  const add = (product: Product, quantity = 1, priceGroup?: string) =>
     setItems((old) =>
       old.some((line) => line.productId === product.id)
         ? old.map((line) =>
@@ -72,7 +72,9 @@ export function useCart(cashier: string) {
               name: product.name,
               unit: productUnit(product),
               quantity,
-              price: activePrice(product),
+              price: activePrice(product, undefined, priceGroup),
+              // The cost of the day, so old reports keep their profit.
+              cost: productCost(product),
             },
           ],
     );
@@ -94,10 +96,7 @@ export function useCart(cashier: string) {
     });
   };
 
-  const setProductDiscount = (
-    productId: string,
-    discount: ProductDiscount,
-  ) =>
+  const setProductDiscount = (productId: string, discount: ProductDiscount) =>
     setProductDiscounts((old) => ({
       ...old,
       [productId]: discount,
@@ -131,13 +130,10 @@ export function useCart(cashier: string) {
   };
 
   const totals = useMemo(() => {
-    const total = items.reduce(
-      (sum, line) => sum + line.price * line.quantity,
-      0,
+    // Money is stored in whole riel; a percentage easily gives 1,234.5.
+    const total = Math.round(
+      items.reduce((sum, line) => sum + line.price * line.quantity, 0),
     );
-    // Money is whole riel. A percentage discount/tax can work out fractional,
-    // so every amount the sale stores is rounded — the backend rejects a
-    // non-integer discount/tax/shipping ("must be an integer").
     const productDiscount = Math.round(
       items.reduce((sum, line) => {
         const adjustment = productDiscounts[line.productId];
@@ -169,7 +165,7 @@ export function useCart(cashier: string) {
         : toNumber(adjustments.taxRate),
     );
     const shipping = Math.round(toNumber(adjustments.shipping));
-    const payable = Math.round(taxable + orderTax + shipping);
+    const payable = Math.max(0, Math.round(taxable + orderTax + shipping));
     return {
       count: items.length,
       quantity: items.reduce((sum, line) => sum + line.quantity, 0),

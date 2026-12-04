@@ -117,7 +117,7 @@ npm run typecheck    # tsc --noEmit  ← រត់​មុន commit ជាន�
 npm run format:check # prettier --check
 npm run build        # production build
 ```
-គណនី​គំរូ៖ `admin021 / admin123` (Owner), `cashier01 / cashier123` (Sale)។
+គណនី​គំរូ (តែ **demo mode** ដែលប្រើ SQLite ក្នុង Next.js)៖ `admin021 / admin123` (Owner), `cashier01 / cashier123` (Sale)។ នៅ **laravel mode** (production) seeder បង្កើត password ចៃដន្យ ហើយបង្ហាញម្តងគត់ក្នុង console (`SEED_ADMIN_PASSWORD:` / `SEED_CASHIER_PASSWORD:`); សូមកែវានៅ People → Users។
 
 ---
 

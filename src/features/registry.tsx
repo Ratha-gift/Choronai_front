@@ -36,15 +36,18 @@ import { POS_SECTIONS, SYSTEM_SECTIONS } from "./settings/definitions";
 import { EmailTemplates } from "./settings/email-templates";
 import { GroupPermissions } from "./settings/group-permissions";
 import { SettingsPage } from "./settings/settings-page";
+import { MobileAppSettingsPage } from "./settings/mobile-app-settings-page";
 import { ReturnForm } from "./transactions/return-form";
 import { TransactionForm } from "./transactions/transaction-form";
 import { UsersPage } from "./users/users-page";
+import { CustomerAccountsPage } from "./users/customer-accounts-page";
 import { MemberCardsPage, ProductRewardsPage } from "./users/membership-page";
 
 // Pages with their own component. Everything listed in `resources` renders
 // through ResourcePage; anything else shows the "planned" placeholder.
 const PAGES: Record<string, (params: string[]) => ReactNode> = {
   "people/users": () => <UsersPage />,
+  "people/customer-accounts": () => <CustomerAccountsPage />,
   "sales/member-cards": () => <MemberCardsPage />,
   "inventory/product-rewards": () => <ProductRewardsPage />,
   "": () => <DashboardView />,
@@ -90,6 +93,7 @@ const PAGES: Record<string, (params: string[]) => ReactNode> = {
     />
   ),
   "settings/logo": () => <ChangeLogo />,
+  "settings/mobile": () => <MobileAppSettingsPage />,
   "settings/email-templates": () => <EmailTemplates />,
   "settings/group-permissions/edit": ([id]) => (
     <GroupPermissions key={id} groupId={id} />

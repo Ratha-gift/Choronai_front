@@ -10,8 +10,9 @@ import { useCollection } from "@/data/collections";
 import type { Row } from "@/data/types";
 import { useLanguage } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatDate } from "@/lib/format";
+import { exportMoney, formatDate, moneyHeader } from "@/lib/format";
 import { useStored } from "@/lib/store";
+import { refreshWorkspace, usesLaravel } from "@/lib/sync";
 import { notify } from "@/lib/toast";
 import { ResourceForm, initialValues } from "./resource-form";
 import { usePermissions } from "@/features/settings/permissions";
@@ -87,10 +88,13 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
   }
 
   function exportCsv() {
-    const header = def.columns.map((column) => l(column.label));
+    const header = def.columns.map((column) =>
+      column.type === "money" ? moneyHeader(l(column.label)) : l(column.label),
+    );
     const body = rows.map((row) =>
       def.columns.map((column) => {
         const value = cellValue(column, row);
+        if (column.type === "money") return exportMoney(value);
         return column.type === "date" || column.type === "datetime"
           ? formatDate(value, column.type === "datetime")
           : value;
@@ -147,7 +151,7 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             ? [
                 {
                   icon: "eye" as const,
-                  label: t.details,
+                  label: def.detailsLabel ? l(def.detailsLabel) : t.details,
                   color: "info" as const,
                   onClick: () => setViewing(row),
                 },
@@ -182,7 +186,9 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             ? [
                 {
                   icon: "file" as const,
-                  label: `${noun} ${t.detailsSuffix}`,
+                  label: def.detailsLabel
+                    ? l(def.detailsLabel)
+                    : `${noun} ${t.detailsSuffix}`,
                   onClick: () => setViewing(row),
                 },
               ]
@@ -263,10 +269,30 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
           submitLabel={`${editing === "new" ? t.addVerb : t.editVerb} ${noun}`}
           recordId={editing === "new" ? undefined : String(editing.id)}
           onClose={() => setEditing(null)}
-          onSave={(input) => {
+          onSave={async (input) => {
             const existing = editing === "new" ? undefined : editing;
+            // Accounts are written through the users API: the password stays
+            // out of the synced collections and the browser's saved outbox.
+            if (def.remoteSave && usesLaravel()) {
+              try {
+                const problem = await def.remoteSave(input, existing);
+                if (problem) return notify(l(problem), "error");
+              } catch {
+                return notify(
+                  l([
+                    "Could not reach the server. Check the connection and try again.",
+                    "មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេបានទេ។ សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
+                  ]),
+                  "error",
+                );
+              }
+              setEditing(null);
+              notify(editing === "new" ? t.added : t.saved);
+              void refreshWorkspace();
+              return;
+            }
             const prepared = def.prepare
-              ? def.prepare(input, existing)
+              ? await def.prepare(input, existing)
               : { values: input };
             if ("error" in prepared) return notify(l(prepared.error), "error");
             const { values } = prepared;
@@ -282,7 +308,11 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
           open
           size="lg"
           onClose={() => setViewing(null)}
-          title={`${noun} ${t.detailsSuffix}`}
+          title={
+            def.detailsTitle
+              ? def.detailsTitle(viewing, l)
+              : `${noun} ${t.detailsSuffix}`
+          }
           headerExtra={
             <button
               className="btn btn-default btn-xs header-print"
@@ -292,7 +322,9 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             </button>
           }
         >
-          <div className="print-area">{def.details(viewing)}</div>
+          <div className="print-area">
+            {def.details(viewing, { close: () => setViewing(null) })}
+          </div>
         </Modal>
       )}
     </>

@@ -1,4 +1,5 @@
 import { getRows } from "@/data/collections";
+import { PriceGroupPrices } from "@/features/products/components/price-group-prices";
 import type { ResourceDef } from "../types";
 import { col, field, required } from "./helpers";
 
@@ -190,6 +191,13 @@ export const settingResources: ResourceDef[] = [
     icon: "dollar",
     columns: [col("name", "Name", "ឈ្មោះ")],
     fields: [required("name", "Name", "ឈ្មោះ")],
+    // Prices are set here for every product at once, not one product at a time.
+    detailsLabel: ["Set prices", "កំណត់តម្លៃ"],
+    detailsTitle: (row, l) =>
+      `${l(["Prices", "តម្លៃ"])} · ${String(row.name)}`,
+    details: (row, { close }) => (
+      <PriceGroupPrices group={String(row.name)} onClose={close} />
+    ),
   }),
   settings({
     id: "settings/payment-terms",

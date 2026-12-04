@@ -90,7 +90,7 @@ export function MemberCardsPage() {
                 }
               : field,
           ),
-          prepare: (values, existing) => {
+          prepare: async (values, existing) => {
             const customer = customers.find(
               (row) => row.id === values.customerId,
             );
@@ -102,7 +102,7 @@ export function MemberCardsPage() {
                 ],
               };
             const result = base.prepare
-              ? base.prepare(
+              ? await base.prepare(
                   { ...values, customer: String(customer.phone ?? "") },
                   existing,
                 )

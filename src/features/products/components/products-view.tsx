@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/select";
 import { useCollection } from "@/data/collections";
 import { useLanguage, type Label } from "@/i18n";
 import { downloadText, toCsv } from "@/lib/csv";
-import { formatMoney } from "@/lib/format";
+import { exportMoney, formatMoney, moneyHeader } from "@/lib/format";
 import { notify } from "@/lib/toast";
 import { CSV_COLUMNS, deleteProduct, openProductDialog } from "../actions";
 import { categoryLabel } from "../labels";
@@ -37,6 +37,13 @@ export function ProductsView() {
   const warehouse = own ?? picked;
   const warehouses = useCollection("warehouses").rows;
   const inWarehouse = useWarehouseStock(warehouse);
+  // The warehouse's price group overrides the product price, like the POS.
+  const priceGroup = String(
+    warehouses.find((row) => String(row.name) === warehouse)?.priceGroup ?? "",
+  );
+  const sellingPrice = (product: Product) =>
+    (product.prices ?? []).find((row) => row.group === priceGroup)?.price ||
+    product.price;
   const quantity = (product: Product) =>
     inWarehouse ? (inWarehouse.get(product.id) ?? 0) : productStock(product);
 
@@ -77,15 +84,23 @@ export function ProductsView() {
       type: "money",
       // While a promotion is live, show the promo price with the normal
       // price struck through, matching the POS screen.
-      render: (product) =>
-        promotionActive(product) ? (
+      render: (product) => {
+        const price = sellingPrice(product);
+        return promotionActive(product, undefined, priceGroup) ? (
           <>
-            <s className="muted">{formatMoney(product.price)}</s>{" "}
-            {formatMoney(activePrice(product))}
+            <s className="muted">{formatMoney(price)}</s>{" "}
+            {formatMoney(
+              activePrice(
+                { price, promotion: product.promotion },
+                undefined,
+                priceGroup,
+              ),
+            )}
           </>
         ) : (
-          formatMoney(product.price)
-        ),
+          formatMoney(price)
+        );
+      },
     },
     {
       key: "quantity",
@@ -120,15 +135,21 @@ export function ProductsView() {
               "choronai-products.csv",
               toCsv([
                 CSV_COLUMNS.map((name) =>
-                  name === "Cost" && !can("products.cost") ? "" : name,
+                  name === "Cost"
+                    ? can("products.cost")
+                      ? moneyHeader("Cost")
+                      : ""
+                    : name === "Price"
+                      ? moneyHeader("Price")
+                      : name,
                 ),
                 ...products.map((product) => [
                   product.name,
                   product.sku,
                   product.category,
                   productUnit(product),
-                  can("products.cost") ? productCost(product) : "",
-                  product.price,
+                  can("products.cost") ? exportMoney(productCost(product)) : "",
+                  exportMoney(sellingPrice(product)),
                   quantity(product),
                   product.alertQuantity ?? 0,
                 ]),

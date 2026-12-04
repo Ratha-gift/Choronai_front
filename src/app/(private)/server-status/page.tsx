@@ -70,6 +70,41 @@ function Status({ ok, children }: { ok: boolean; children: string }) {
   );
 }
 
+/** The backup file leaves the browser: strip credential fields at any depth. */
+function stripSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripSecrets);
+  if (typeof value === "string") {
+    // Collections store JSON text, sometimes nested inside another string.
+    const text = value.trim();
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === "object")
+          return JSON.stringify(stripSecrets(parsed));
+      } catch {
+        // Not JSON: leave the text alone.
+      }
+    }
+    return value;
+  }
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([field]) => !/password|pin/i.test(field))
+        .map(([field, nested]) => [field, stripSecrets(nested)]),
+    );
+  return value;
+}
+
+function withoutSecrets(raw: string | null) {
+  if (!raw) return raw;
+  try {
+    return JSON.stringify(stripSecrets(JSON.parse(raw)));
+  } catch {
+    return raw;
+  }
+}
+
 export default function ServerStatusPage() {
   const { l } = useLanguage();
   const branches = useCollection("branches").rows;
@@ -151,10 +186,11 @@ export default function ServerStatusPage() {
     const data: Record<string, string | null> = {};
     // Collections now live in IndexedDB; small keys may remain in localStorage.
     for (const [key, value] of await idbLoadAll())
-      if (key.startsWith("choronai-")) data[key] = value;
+      if (key.startsWith("choronai-")) data[key] = withoutSecrets(value);
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)!;
-      if (key.startsWith("choronai-") && !(key in data)) data[key] = localStorage.getItem(key);
+      if (key.startsWith("choronai-") && !(key in data))
+        data[key] = withoutSecrets(localStorage.getItem(key));
     }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const link = document.createElement("a");

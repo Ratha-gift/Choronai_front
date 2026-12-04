@@ -1,10 +1,25 @@
 import { isSameOrigin } from "@/server/request-origin";
-import { actor, commit, publicSnapshot } from "@/server/database";
+import { actor, commit, publicSnapshot, snapshot } from "@/server/database";
 /** The old workspace kept in .data/choronai.sqlite (CHORONAI_WORKSPACE=local). */
 export async function localGet(request: Request) {
   const user = actor(request);
   if (!user)
     return Response.json({ error: "Sign in required" }, { status: 401 });
+  // Browsers poll with the revision they already have; when nothing was saved
+  // since, answer at once instead of sending every collection again.
+  const asked = new URL(request.url).searchParams.get("revision");
+  if (/^\d+$/.test(asked ?? "")) {
+    const current = snapshot();
+    if (current.revision === Number(asked))
+      return Response.json(
+        {
+          initialized: current.initialized,
+          revision: current.revision,
+          unchanged: true,
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+  }
   return Response.json(publicSnapshot(user), {
     headers: { "Cache-Control": "no-store" },
   });
