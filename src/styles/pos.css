@@ -1071,13 +1071,19 @@
 .receipt-meta b {
   font-weight: 600;
 }
+/* On 80 mm paper the points keep their top-right spot at full width, so a
+   long reference line wraps here instead of squeezing them into the edge. */
 .receipt-meta-info {
-  flex: none;
-  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .receipt-meta-points {
-  min-width: 0;
+  flex: none;
+  white-space: nowrap;
   text-align: right;
+}
+.receipt-meta-ref b {
+  white-space: nowrap;
 }
 .receipt-paid {
   display: block;
@@ -1758,5 +1764,11 @@
   }
   .receipt .grand td:first-child {
     white-space: nowrap;
+  }
+  /* Chrome repeats a table footer on every printed page; a long receipt
+     would show the totals and the payment block again mid-way. */
+  .receipt tfoot {
+    display: table-row-group;
+    break-inside: avoid;
   }
 }
