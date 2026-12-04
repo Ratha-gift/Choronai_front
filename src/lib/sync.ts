@@ -2,8 +2,14 @@
 import { makeId } from "./format";
 import { useSyncExternalStore } from "react";
 import { SEED } from "@/data/seed";
-import { applyRemote } from "./store";
+import {
+  applyRemote,
+  applyRemoteChanges,
+  isHistoryKey,
+  markLaravelMode,
+} from "./store";
 import { scrubStoredPasswords } from "./scrub";
+import { notify } from "./toast";
 
 type Changes = Record<string, unknown>;
 type Row = Record<string, unknown> & { id: unknown };
@@ -75,10 +81,16 @@ function replay(theirs: unknown, ops: Ops): unknown {
   return ops.value;
 }
 /** The wire form of a commit: its patch, or the whole collections when the
- *  change has no patch (the first import and older saved outboxes). */
+ *  change has no patch (the first import and older saved outboxes).
+ *  `partial` asks for only the touched collections back (see flush). */
 function payload(commit: Commit) {
   if (!commit.ops) return commit;
-  return { id: commit.id, revision: commit.revision, ops: commit.ops };
+  return {
+    id: commit.id,
+    revision: commit.revision,
+    ops: commit.ops,
+    partial: true,
+  };
 }
 const sharedKeys = new Set([
   ...Object.keys(SEED).map((name) => `choronai-${name}-v1`),
@@ -133,11 +145,49 @@ function outboxKey() {
   }
   return `choronai-outbox-${username}-${client}`;
 }
+/** History collections travel as their ops, so the saved copy drops the
+ *  whole collection the in-memory commit also carries. */
+function storableCommit(commit: Commit): Commit {
+  if (!usesLaravel() || !commit.ops) return commit;
+  const heavy = Object.keys(commit.changes).filter(isHistoryKey);
+  if (!heavy.length) return commit;
+  const changes = { ...commit.changes };
+  heavy.forEach((key) => delete changes[key]);
+  return { ...commit, changes };
+}
+
+function storableDraft(values: Changes): Changes {
+  if (!usesLaravel()) return values;
+  const heavy = Object.keys(values).filter(isHistoryKey);
+  if (!heavy.length) return values;
+  const out = { ...values };
+  heavy.forEach((key) => delete out[key]);
+  return out;
+}
+
+let storageWarned = false;
 function persist() {
-  localStorage.setItem(
-    outboxKey(),
-    JSON.stringify({ revision, queue, draft, draftBase }),
-  );
+  try {
+    localStorage.setItem(
+      outboxKey(),
+      JSON.stringify({
+        revision,
+        queue: queue.map(storableCommit),
+        draft: storableDraft(draft),
+        draftBase: storableDraft(draftBase),
+      }),
+    );
+  } catch {
+    // A full quota must never stop a sale: the queue still flushes from
+    // memory. Warn once, because a reload now loses the unsent work.
+    if (!storageWarned) {
+      storageWarned = true;
+      notify(
+        "Browser storage is full: unsent work is kept in this tab only. Do not reload until it has synced. / ទំហំផ្ទុកពេញ៖ ការងារមិនទាន់ផ្ញើនៅក្នុង tab នេះប៉ុណ្ណោះ សូមកុំ reload មុនពេល sync ចប់។",
+        "error",
+      );
+    }
+  }
 }
 export function queueChange(key: string, value: unknown, old?: unknown) {
   if (!isSharedKey(key)) return;
@@ -224,8 +274,12 @@ export async function flush() {
       revision = result.revision;
       queue.shift();
       persist();
-      if (!queue.length && !Object.keys(draft).length && result.data)
-        applyRemote(result.data);
+      // A commit answer lists only the collections that commit touched
+      // (`partial`); merge those instead of replacing the whole workspace.
+      if (!queue.length && !Object.keys(draft).length && result.data) {
+        if (result.partial) applyRemoteChanges(result.data);
+        else applyRemote(result.data);
+      }
     }
     emit("synced");
     if (
@@ -316,6 +370,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
   }
   let remote = await response.json();
   backend = String(remote.backend ?? "");
+  markLaravelMode(backend === "laravel");
   if (!remote.initialized) {
     if (!owner)
       throw new Error(
@@ -327,7 +382,12 @@ export async function connectWorkspace(user: string, owner: boolean) {
       if (value) local[key] = JSON.parse(value);
     });
     // Keep a separate backup of the browser data before the first migration.
-    localStorage.setItem("choronai-migration-backup", JSON.stringify(local));
+    // Best effort: a full quota must not block the import itself.
+    try {
+      localStorage.setItem("choronai-migration-backup", JSON.stringify(local));
+    } catch {
+      // The server copy is the real one after this import.
+    }
     const imported = await fetch("/api/workspace", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -430,10 +490,14 @@ export async function resolveFromServer() {
   const response = await fetch("/api/workspace", { cache: "no-store" });
   if (!response.ok) throw new Error("Could not load server data.");
   const remote = await response.json();
-  localStorage.setItem(
-    `choronai-conflict-backup-${Date.now()}`,
-    JSON.stringify(queue),
-  );
+  try {
+    localStorage.setItem(
+      `choronai-conflict-backup-${Date.now()}`,
+      JSON.stringify(queue),
+    );
+  } catch {
+    // Best effort: accepting the server's data must still work.
+  }
   queue = [];
   revision = remote.revision;
   applyRemote(remote.data);
@@ -462,7 +526,14 @@ export function pendingBackup() {
 /** The queued (and in-progress) changes waiting to reach the server, for the
  *  Offline-data modal. Each entry lists the collection keys it touches. */
 export function pendingItems(): { keys: string[] }[] {
-  const items = queue.map((commit) => ({ keys: Object.keys(commit.changes) }));
+  const items = queue.map((commit) => ({
+    keys: [
+      ...new Set([
+        ...Object.keys(commit.changes),
+        ...Object.keys(commit.ops ?? {}),
+      ]),
+    ],
+  }));
   const draftKeys = Object.keys(draft);
   if (draftKeys.length) items.push({ keys: draftKeys });
   return items;

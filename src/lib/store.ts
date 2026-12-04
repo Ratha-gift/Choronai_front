@@ -9,6 +9,74 @@ type Listener = () => void;
 const cache = new Map<string, unknown>();
 const listeners = new Map<string, Set<Listener>>();
 
+// In laravel mode the server owns the data. Collections that grow with the
+// shop's history stay in memory only: mirroring them into localStorage fills
+// the ~5 MB quota, after which every later write (a sale included) fails.
+const LARAVEL_MODE_KEY = "choronai-laravel-mode-v1";
+const HISTORY_KEYS = new Set([
+  "choronai-sales-v1",
+  "choronai-saleReturns-v1",
+  "choronai-stockReceives-v1",
+  "choronai-stockIssues-v1",
+  "choronai-adjustments-v1",
+  "choronai-rewardLedger-v1",
+  "choronai-next-price-history-v1",
+]);
+
+// Kept in memory too: a full quota can reject the flag write, and the
+// session must still stop mirroring history.
+let laravelMode = false;
+let modeLoaded = false;
+
+function isLaravelMode() {
+  if (!modeLoaded && typeof window !== "undefined") {
+    modeLoaded = true;
+    try {
+      laravelMode = localStorage.getItem(LARAVEL_MODE_KEY) === "1";
+    } catch {
+      laravelMode = false;
+    }
+  }
+  return laravelMode;
+}
+
+/** Remembers which backend serves this browser, and frees old history copies. */
+export function markLaravelMode(on: boolean) {
+  laravelMode = on;
+  modeLoaded = true;
+  if (typeof window === "undefined") return;
+  try {
+    if (on) localStorage.setItem(LARAVEL_MODE_KEY, "1");
+    else localStorage.removeItem(LARAVEL_MODE_KEY);
+  } catch {
+    // A full quota still lets reads work; writing the flag is not critical.
+  }
+  if (on) pruneLocalHistory();
+}
+
+/** Drops server-owned history and the one-off pre-migration backup. */
+function pruneLocalHistory() {
+  if (typeof window === "undefined" || !isLaravelMode()) return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i)!;
+      if (HISTORY_KEYS.has(key) || key === "choronai-migration-backup") {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Storage blocked: nothing to prune.
+  }
+}
+
+/** History stays in memory; small settings and the catalog persist. */
+function persistLocally(key: string) {
+  return !(isLaravelMode() && HISTORY_KEYS.has(key));
+}
+
+/** A collection that grows with the shop's history (server-owned). */
+export const isHistoryKey = (key: string) => HISTORY_KEYS.has(key);
+
 // Until the app has hydrated, every hook returns its seed, so the first
 // browser render matches the server HTML exactly (the server cannot read
 // localStorage). AppHosts calls markHydrated() once mounted; stored values
@@ -38,13 +106,17 @@ export function useHydrated() {
 
 export function readStored<T>(key: string, seed: T): T {
   if (cache.has(key)) return cache.get(key) as T;
-  let value = seed;
+  // With the server as source of truth, an unloaded history collection starts
+  // empty; showing the demo seed would be fictitious data.
+  let value =
+    isLaravelMode() && HISTORY_KEYS.has(key) ? ([] as unknown as T) : seed;
   if (typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem(key);
       if (raw) value = JSON.parse(raw) as T;
     } catch {
-      value = seed;
+      value =
+        isLaravelMode() && HISTORY_KEYS.has(key) ? ([] as unknown as T) : seed;
     }
     cache.set(key, value);
   }
@@ -61,15 +133,17 @@ export function writeStored<T>(
   const value =
     typeof next === "function" ? (next as (old: T) => T)(old) : next;
   cache.set(key, value);
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage full or blocked: keep the in-memory value for this session
-    // and say so, because it will be gone after a reload.
-    notify(
-      "Browser storage is full: this change will be lost on reload. Use smaller images. / ទំហំផ្ទុកពេញ សូមប្រើរូបភាពតូចជាង។",
-      "error",
-    );
+  if (persistLocally(key)) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Storage full or blocked: keep the in-memory value for this session
+      // and say so, because it will be gone after a reload.
+      notify(
+        "Browser storage is full: this change will be lost on reload. Use smaller images. / ទំហំផ្ទុកពេញ សូមប្រើរូបភាពតូចជាង។",
+        "error",
+      );
+    }
   }
   listeners.get(key)?.forEach((listener) => listener());
   queueChange(key, value, old);
@@ -77,6 +151,7 @@ export function writeStored<T>(
 
 /** Apply a server snapshot without echoing it back as a new write. */
 export function applyRemote(data: Record<string, unknown>) {
+  pruneLocalHistory();
   for (const key of [...cache.keys()]) if (isSharedKey(key)) cache.delete(key);
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i)!;
@@ -85,6 +160,7 @@ export function applyRemote(data: Record<string, unknown>) {
   for (const [key, value] of Object.entries(data)) {
     if (!isSharedKey(key)) continue;
     cache.set(key, value);
+    if (!persistLocally(key)) continue;
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch {
@@ -93,6 +169,26 @@ export function applyRemote(data: Record<string, unknown>) {
   }
   listeners.forEach((set, key) => {
     if (isSharedKey(key)) set.forEach((listener) => listener());
+  });
+}
+
+/**
+ * A commit answer carries only the collections that commit touched (a POS
+ * sale returns ~5 of ~20), so replace just those and keep the rest.
+ */
+export function applyRemoteChanges(data: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(data)) {
+    if (!isSharedKey(key)) continue;
+    cache.set(key, value);
+    if (!persistLocally(key)) continue;
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      notify("Browser storage is full; server data loaded in memory.");
+    }
+  }
+  listeners.forEach((set, key) => {
+    if (isSharedKey(key) && key in data) set.forEach((listener) => listener());
   });
 }
 
