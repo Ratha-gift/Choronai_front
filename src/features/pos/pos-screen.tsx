@@ -552,11 +552,14 @@ function PosScreen() {
     }
     const { totals } = cart;
     const date = new Date(payment.date).toISOString();
-    // The charge goes up to the 100 ៛ note, the change comes down to it; the
-    // server recomputes and stores both in the same way.
-    const charge = rielDue(totals.payable);
+    // Paying in riel cash goes up to the 100 ៛ note and the change comes down
+    // to it; dollars, QR and other methods are charged exactly. The server
+    // recomputes both in the same way.
+    const charge = payment.round ? rielDue(totals.payable) : totals.payable;
     const changeBeforeRounding = Math.max(0, payment.tendered - charge);
-    const changeDue = rielChange(changeBeforeRounding);
+    const changeDue = payment.round
+      ? rielChange(changeBeforeRounding)
+      : Math.round(changeBeforeRounding);
     const paid = Math.min(payment.paidRiel, charge);
     const reference = nextReference(
       // Each branch can number its invoices with its own prefix (INV8/...); a
@@ -590,6 +593,7 @@ function PosScreen() {
       totalBeforeRounding: totals.payable,
       rounding: charge - totals.payable,
       grandTotal: charge,
+      roundCash: payment.round,
       paid,
       tendered: payment.tendered,
       changeBeforeRounding,
@@ -1190,7 +1194,7 @@ function PosScreen() {
           <div className="pos-payable">
             <span>{t.totalPayable}</span>
             <div>
-              <strong>{formatMoney(rielDue(cart.totals.payable))}</strong>
+              <strong>{formatMoney(cart.totals.payable)}</strong>
             </div>
           </div>
           <div className="pos-actions">
@@ -1463,7 +1467,7 @@ function PosScreen() {
         <PaymentModal
           open
           onClose={() => setPanel(null)}
-          payable={rielDue(cart.totals.payable)}
+          payable={cart.totals.payable}
           itemCount={cart.totals.count}
           rate={rate}
           defaultBranch={currentBranch}
@@ -2064,6 +2068,7 @@ export function Receipt({
         | "payments"
         | "tendered"
         | "changeDue"
+        | "roundCash"
         | "returned"
       >
     > & { pointsBalance?: number; pointsEarned?: number };
@@ -2344,7 +2349,11 @@ export function Receipt({
               <td colSpan={4}>{t.grandTotal} (KHR)</td>
               <td className="num">
                 <b className="receipt-grand">
-                  {riel(rielDue(record.grandTotal))}
+                  {riel(
+                    record.roundCash === false
+                      ? record.grandTotal
+                      : rielDue(record.grandTotal),
+                  )}
                 </b>
               </td>
             </tr>
