@@ -2180,7 +2180,7 @@ export function Receipt({
             <p>
               {t.date}: <b>{formatDate(record.date, true)}</b>
             </p>
-            <p>
+            <p className="receipt-meta-ref">
               {t.referenceNo}: <b>{record.reference}</b>
             </p>
             {cashier && (

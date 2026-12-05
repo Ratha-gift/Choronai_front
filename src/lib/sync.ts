@@ -2,7 +2,12 @@
 import { makeId } from "./format";
 import { useSyncExternalStore } from "react";
 import { SEED } from "@/data/seed";
-import { applyRemote } from "./store";
+import {
+  applyRemote,
+  applyRemoteChanges,
+  isHistoryKey,
+  markLaravelMode,
+} from "./store";
 import { scrubStoredPasswords } from "./scrub";
 import { notify } from "./toast";
 import { idbGet, idbLoadAll, idbRemove, idbSet } from "./idb";
@@ -76,6 +81,18 @@ function replay(theirs: unknown, ops: Ops): unknown {
   }
   return ops.value;
 }
+/** The wire form of a commit: its patch, or the whole collections when the
+ *  change has no patch (the first import and older saved outboxes).
+ *  `partial` asks for only the touched collections back (see flush). */
+function payload(commit: Commit) {
+  if (!commit.ops) return commit;
+  return {
+    id: commit.id,
+    revision: commit.revision,
+    ops: commit.ops,
+    partial: true,
+  };
+}
 const sharedKeys = new Set([
   ...Object.keys(SEED).map((name) => `choronai-${name}-v1`),
   "choronai-next-catalog-v1",
@@ -129,13 +146,42 @@ function outboxKey() {
   }
   return `choronai-outbox-${username}-${client}`;
 }
+/** History collections travel as their ops, so the saved copy drops the
+ *  whole collection the in-memory commit also carries. */
+function storableCommit(commit: Commit): Commit {
+  if (!usesLaravel() || !commit.ops) return commit;
+  const heavy = Object.keys(commit.changes).filter(isHistoryKey);
+  if (!heavy.length) return commit;
+  const changes = { ...commit.changes };
+  heavy.forEach((key) => delete changes[key]);
+  return { ...commit, changes };
+}
+
+function storableDraft(values: Changes): Changes {
+  if (!usesLaravel()) return values;
+  const heavy = Object.keys(values).filter(isHistoryKey);
+  if (!heavy.length) return values;
+  const out = { ...values };
+  heavy.forEach((key) => delete out[key]);
+  return out;
+}
+
 let storageWarned = false;
 function persist() {
   // The outbox lives in IndexedDB (hundreds of MB) rather than localStorage
   // (~5 MB), so a long offline queue no longer fills up. Writing is async;
   // the work is already safe in memory and the commit still flushes even if
-  // the write loses a race, so this never blocks or crashes a sale.
-  idbSet(outboxKey(), JSON.stringify({ revision, queue, draft, draftBase }))
+  // the write loses a race, so this never blocks or crashes a sale. History
+  // collections are dropped from the saved copy: they travel as their ops.
+  idbSet(
+    outboxKey(),
+    JSON.stringify({
+      revision,
+      queue: queue.map(storableCommit),
+      draft: storableDraft(draft),
+      draftBase: storableDraft(draftBase),
+    }),
+  )
     .then(() => {
       storageWarned = false;
     })
@@ -203,12 +249,10 @@ export async function flush() {
       const commit = queue[0];
       // Delta sync: once the shared data lives in Laravel, upload only the
       // rows this commit touched (ops) instead of the whole collection — the
-      // server rebuilds it from its own data. Fall back to the full `changes`
-      // when there is no ops (first import, or an outbox from before this).
-      const body =
-        commit.ops && usesLaravel()
-          ? { id: commit.id, revision: commit.revision, ops: commit.ops }
-          : commit;
+      // server rebuilds it from its own data — and ask (`partial`) for only
+      // the touched collections back. Fall back to the full `changes` when
+      // there is no ops (first import, or an outbox from before this).
+      const body = usesLaravel() ? payload(commit) : commit;
       const response = await fetch("/api/workspace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -240,8 +284,12 @@ export async function flush() {
       revision = result.revision;
       queue.shift();
       persist();
-      if (!queue.length && !Object.keys(draft).length && result.data)
-        applyRemote(result.data);
+      // A commit answer lists only the collections that commit touched
+      // (`partial`); merge those instead of replacing the whole workspace.
+      if (!queue.length && !Object.keys(draft).length && result.data) {
+        if (result.partial) applyRemoteChanges(result.data);
+        else applyRemote(result.data);
+      }
     }
     emit("synced");
     if (
@@ -333,6 +381,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
   }
   let remote = await response.json();
   backend = String(remote.backend ?? "");
+  markLaravelMode(backend === "laravel");
   if (!remote.initialized) {
     if (!owner)
       throw new Error(
@@ -476,7 +525,14 @@ export function pendingBackup() {
 /** The queued (and in-progress) changes waiting to reach the server, for the
  *  Offline-data modal. Each entry lists the collection keys it touches. */
 export function pendingItems(): { keys: string[] }[] {
-  const items = queue.map((commit) => ({ keys: Object.keys(commit.changes) }));
+  const items = queue.map((commit) => ({
+    keys: [
+      ...new Set([
+        ...Object.keys(commit.changes),
+        ...Object.keys(commit.ops ?? {}),
+      ]),
+    ],
+  }));
   const draftKeys = Object.keys(draft);
   if (draftKeys.length) items.push({ keys: draftKeys });
   return items;

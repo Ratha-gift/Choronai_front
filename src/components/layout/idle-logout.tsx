@@ -53,7 +53,11 @@ export function IdleLogout() {
       const now = Date.now();
       if (now - throttle < 5000) return; // at most every 5 s
       throttle = now;
-      localStorage.setItem(ACTIVITY_KEY, String(now));
+      try {
+        localStorage.setItem(ACTIVITY_KEY, String(now));
+      } catch {
+        // Storage full: the in-memory throttle still keeps the page usable.
+      }
     };
     // The time keeps counting while the browser is closed; it is reset by
     // activity and by signing in (markSignedIn), not by opening the page.
@@ -100,7 +104,11 @@ export function IdleLogout() {
 
   if (left === null || !session) return null;
   const stay = () => {
-    localStorage.setItem(ACTIVITY_KEY, String(Date.now()));
+    try {
+      localStorage.setItem(ACTIVITY_KEY, String(Date.now()));
+    } catch {
+      // Keep the session open even if the timestamp cannot be saved.
+    }
     setLeft(null);
   };
   return (

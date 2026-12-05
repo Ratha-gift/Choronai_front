@@ -45,6 +45,30 @@ function printReceipt(row: Row) {
   openSaleReceipt(row.id);
 }
 
+/** A manager clears the "needs review" flag once the sale has been checked. */
+async function markReviewed(row: Row, l: (label: Label) => string) {
+  try {
+    const response = await fetch(`/api/backend/sales/${row.id}/review`, {
+      method: "POST",
+    });
+    if (!response.ok) throw new Error("refused");
+    setRows("sales", (rows) =>
+      rows.map((item) =>
+        item.id === row.id ? { ...item, needsReview: false } : item,
+      ),
+    );
+    notify(
+      l(["Marked as reviewed.", "បានសម្គាល់ថាពិនិត្យរួច។"]),
+      "success",
+    );
+  } catch {
+    notify(
+      l(["Could not update the sale.", "មិនអាចកែប្រែការលក់បានទេ។"]),
+      "error",
+    );
+  }
+}
+
 /** Deleting a stock-moving record puts the stock back. */
 const reverseStock = (kind: TransactionKind) => (row: Row) => {
   const def = KINDS[kind];
@@ -263,8 +287,16 @@ export const transactionResources: ResourceDef[] = [
     // and payments back). The local demo database refuses to delete sales, and
     // the refused change then blocked every other save on that device.
     canDelete: () => usesLaravel(),
-    // Sales with a return are tinted pink, like open registers in Users.
-    rowClassName: (row) => (Number(row.returned) > 0 ? "row-returned" : ""),
+    // Sales with a return are tinted pink, like open registers in Users; a
+    // sale a manager should look at (expired batch, stock below zero) keeps
+    // the orange edge.
+    rowClassName: (row) =>
+      [
+        Number(row.returned) > 0 ? "row-returned" : "",
+        row.needsReview ? "row-warning" : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
     // Footer breakdown: how many invoices have a return vs are simple.
     footerSummary: (rows) => {
       const returned = rows.filter((row) => Number(row.returned) > 0).length;
@@ -347,6 +379,15 @@ export const transactionResources: ResourceDef[] = [
               icon: "edit" as const,
               label: l(["Edit Sale", "កែការលក់"]),
               onClick: () => navigate(`/sales/pos-sales/edit/${row.id}`),
+            },
+          ]
+        : []),
+      ...(usesLaravel() && row.needsReview && canPerform("sales.edit")
+        ? [
+            {
+              icon: "star" as const,
+              label: l(["Mark as reviewed", "សម្គាល់ថាបានពិនិត្យ"]),
+              onClick: () => void markReviewed(row, l),
             },
           ]
         : []),

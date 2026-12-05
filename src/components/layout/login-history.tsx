@@ -35,8 +35,16 @@ export function LoginHistory() {
   }, []);
   useEffect(() => {
     void load();
-    const timer = setInterval(load, 30_000);
-    return () => clearInterval(timer);
+    // A hidden tab asks nothing; it catches up when shown again.
+    const tick = () => {
+      if (!document.hidden) void load();
+    };
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [load]);
 
   const shown = (rows ?? []).filter(

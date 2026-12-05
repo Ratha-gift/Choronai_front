@@ -41,6 +41,7 @@ type Filters = {
   to: string;
   branch: string;
   category: string;
+  product: string;
   cashier: string;
 };
 
@@ -49,6 +50,7 @@ const NO_FILTERS: Filters = {
   to: "",
   branch: "",
   category: "",
+  product: "",
   cashier: "",
 };
 
@@ -102,6 +104,7 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
     .sort();
 
   const groups = useMemo(() => {
+    const term = filters.product.trim().toLowerCase();
     const lines = new Map<string, Line>();
     for (const sale of sales) {
       const day = String(sale.date).slice(0, 10);
@@ -113,6 +116,14 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
         const product = byId.get(item.productId);
         const isCombo = product?.type === "combo";
         if (type && (type === "combo") !== isCombo) continue;
+        // Search a product by its name or code.
+        if (
+          term &&
+          !`${product?.name ?? item.name} ${product?.sku ?? item.code}`
+            .toLowerCase()
+            .includes(term)
+        )
+          continue;
         const category = String(product?.category ?? "Other");
         if (filters.category && category !== filters.category) continue;
         const line = lines.get(item.productId) ?? {
@@ -402,6 +413,18 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
                 </option>
               ))}
             </NativeSelect>
+          </label>
+          <label>
+            {l(["Product", "មុខទំនិញ"])}
+            <input
+              type="search"
+              className="form-control"
+              placeholder={l(["Name or code", "ឈ្មោះ ឬកូដ"])}
+              value={draft.product}
+              onChange={(event) =>
+                setDraft({ ...draft, product: event.target.value })
+              }
+            />
           </label>
           <label>
             {l(["Sold by", "លក់ដោយ"])}

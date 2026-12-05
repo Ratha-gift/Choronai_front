@@ -173,8 +173,14 @@ export function DataTable<T extends { id: string }>({
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<Filters>({});
   const [sort, setSort] = useState(initialSort);
-  const today = localDay();
-  const [period, setPeriod] = useState({ branch: "", from: today, to: today });
+  // Whole of today by default; the inputs carry the hour and minute too.
+  const startOfToday = `${localDay()}T00:00`;
+  const endOfToday = `${localDay()}T23:59`;
+  const [period, setPeriod] = useState({
+    branch: "",
+    from: startOfToday,
+    to: endOfToday,
+  });
   const [periodDraft, setPeriodDraft] = useState(period);
   const [ownSelection, setOwnSelection] = useState<string[]>([]);
   const selection = selected ?? ownSelection;
@@ -196,10 +202,12 @@ export function DataTable<T extends { id: string }>({
         String(record[periodFilter.branchKey] ?? "") !== period.branch
       )
         return false;
-      const day = localDay(new Date(String(record[periodFilter.dateKey])));
-      return (
-        (!period.from || day >= period.from) && (!period.to || day <= period.to)
-      );
+      const time = new Date(String(record[periodFilter.dateKey])).getTime();
+      if (Number.isNaN(time)) return false;
+      // Minute precision: "End 12:30" includes the whole 12:30 minute.
+      const from = period.from ? new Date(period.from).getTime() : null;
+      const to = period.to ? new Date(period.to).getTime() + 59_999 : null;
+      return (from === null || time >= from) && (to === null || time <= to);
     };
     let result = rows.filter((row) => {
       if (!inPeriod(row)) return false;
@@ -418,12 +426,15 @@ export function DataTable<T extends { id: string }>({
       value: period.branch,
       clear: () => resetPeriod({ branch: "" }),
     });
-  if (periodFilter && (period.from !== today || period.to !== today))
+  if (
+    periodFilter &&
+    (period.from !== startOfToday || period.to !== endOfToday)
+  )
     chips.push({
       key: "period-date",
       label: l(["Date", "កាលបរិច្ឆេទ"]),
-      value: `${period.from ? formatDate(`${period.from}T00:00`) : "…"} – ${period.to ? formatDate(`${period.to}T00:00`) : "…"}`,
-      clear: () => resetPeriod({ from: today, to: today }),
+      value: `${period.from ? formatDate(period.from, true) : "…"} – ${period.to ? formatDate(period.to, true) : "…"}`,
+      clear: () => resetPeriod({ from: startOfToday, to: endOfToday }),
     });
   for (const [key, value] of Object.entries(filters)) {
     if (!isActive(value)) continue;
@@ -446,7 +457,8 @@ export function DataTable<T extends { id: string }>({
   }
   const clearAll = () => {
     setFilters({});
-    if (periodFilter) resetPeriod({ branch: "", from: today, to: today });
+    if (periodFilter)
+      resetPeriod({ branch: "", from: startOfToday, to: endOfToday });
   };
   const pageSizePicker = (
     <NativeSelect
@@ -498,7 +510,7 @@ export function DataTable<T extends { id: string }>({
           <label>
             <span>{l(["Start Date", "ថ្ងៃចាប់ផ្តើម"])}</span>
             <input
-              type="date"
+              type="datetime-local"
               className="form-control"
               value={periodDraft.from}
               max={periodDraft.to || undefined}
@@ -510,7 +522,7 @@ export function DataTable<T extends { id: string }>({
           <label>
             <span>{l(["End Date", "ថ្ងៃបញ្ចប់"])}</span>
             <input
-              type="date"
+              type="datetime-local"
               className="form-control"
               value={periodDraft.to}
               min={periodDraft.from || undefined}

@@ -71,6 +71,7 @@ const ENTITIES: Record<string, Label> = {
   stock_issue: ["Stock issue", "បញ្ចេញស្តុក"],
   stock_receive: ["Stock receive", "ទទួលស្តុក"],
   stock_adjustment: ["Stock adjustment", "កែតម្រូវស្តុក"],
+  stock_expiry: ["Expiry correction", "កែថ្ងៃផុតកំណត់"],
   images: ["Photo", "រូបភាព"],
   pos: ["POS", "POS"],
 };
@@ -317,8 +318,16 @@ export function ActivityLog() {
   useEffect(() => {
     if (!usesLaravel()) return;
     void load();
-    const timer = setInterval(load, 30_000);
-    return () => clearInterval(timer);
+    // A hidden tab asks nothing; it catches up when shown again.
+    const tick = () => {
+      if (!document.hidden) void load();
+    };
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [load]);
 
   if (!usesLaravel() || rows === "denied") return null;
@@ -390,6 +399,7 @@ export function ActivityLog() {
             "stock_issue",
             "stock_receive",
             "stock_adjustment",
+            "stock_expiry",
           ].map((name) => (
             <option key={name} value={name}>
               {l(entityLabel(name))}

@@ -7,6 +7,7 @@ import { Icon } from "@/components/icons";
 import { Box } from "@/components/ui/box";
 import { Field, FormGrid, NumberInput } from "@/components/ui/fields";
 import { confirmAction } from "@/components/ui/confirm";
+import { Modal } from "@/components/ui/modal";
 import { addRow, getRows, setRows, useCollection } from "@/data/collections";
 import type { LineItem, Transaction } from "@/data/types";
 import {
@@ -21,6 +22,7 @@ import { useSettings } from "@/features/settings/store";
 import { useLanguage, type Label } from "@/i18n";
 import {
   currencySymbol,
+  formatDate,
   formatMoney,
   formatNumber,
   fromTyped,
@@ -208,6 +210,15 @@ export function TransactionForm({
     } catch {}
   };
   const [search, setSearch] = useState("");
+  // An adjustment on a product with several expiry batches asks which batch.
+  const [batchPicker, setBatchPicker] = useState<{
+    productId: string;
+    title: string;
+    batches: { expiry: string | null; quantity: number }[];
+  } | null>(null);
+  // Current quantity of each chosen expiry batch (adjustment, key
+  // "productId|expiry"), so the Balance column counts the batch, not the product.
+  const [batchQty, setBatchQty] = useState<Record<string, number>>({});
   const [moreOptions, setMoreOptions] = useState(true);
   const set = (patch: Partial<ReturnType<typeof fresh>>) =>
     setForm((old) => ({ ...old, ...patch }));
@@ -222,13 +233,18 @@ export function TransactionForm({
       .slice(0, 8);
   }, [products, search]);
 
-  function addProduct(id: string) {
+  function addProduct(id: string, expiry?: string | null) {
     const product = products.find((item) => item.id === id);
     if (!product) return;
+    const lineExpiry = expiry ?? "";
+    // Adjustments keep one line per product and batch; other kinds per product.
+    const sameLine = (line: LineItem) =>
+      line.productId === id &&
+      (!isAdjust || (line.expiry ?? "") === lineExpiry);
     setItems((old) =>
-      old.some((line) => line.productId === id)
+      old.some(sameLine)
         ? old.map((line) =>
-            line.productId === id
+            sameLine(line)
               ? { ...line, quantity: round(line.quantity + 1) }
               : line,
           )
@@ -244,12 +260,65 @@ export function TransactionForm({
               quantity: kind.price === "none" ? 0 : 1,
               price:
                 kind.price === "cost" ? productCost(product) : product.price,
-              ...(kind.expiry ? { expiry: "" } : {}),
+              ...(kind.expiry ? { expiry: lineExpiry } : {}),
               ...(kind.price === "none" ? { type: "addition" as const } : {}),
             },
           ],
     );
     setSearch("");
+  }
+
+  /**
+   * Adds a product to the form. An adjustment needs the batch to change: when
+   * the warehouse holds more than one expiry for it, ask which one; a single
+   * batch is filled in directly.
+   */
+  function chooseProduct(id: string) {
+    if (!isAdjust) return addProduct(id);
+    const product = products.find((item) => item.id === id);
+    const warehouse = warehouses.rows.find(
+      (row) => String(row.name) === form.warehouse,
+    );
+    if (!product || !warehouse) return addProduct(id);
+    setSearch("");
+    fetch(`/api/backend/products/${id}/stock-lots`, { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { lots?: Record<string, unknown>[] } | null) => {
+        const batches = (body?.lots ?? [])
+          .filter(
+            (row) =>
+              String(row.warehouseId ?? row.warehouse_id ?? "") ===
+              String(warehouse.id),
+          )
+          .map((row) => ({
+            expiry: row.expiry ? String(row.expiry) : null,
+            quantity: Number(row.quantity ?? 0),
+          }))
+          .filter((row) => Math.abs(row.quantity) >= 0.0005)
+          .sort((a, b) =>
+            (a.expiry ?? "9999-12-31").localeCompare(
+              b.expiry ?? "9999-12-31",
+            ),
+          );
+        setBatchQty((old) => {
+          const next = { ...old };
+          for (const batch of batches) {
+            next[`${id}|${batch.expiry ?? ""}`] = batch.quantity;
+          }
+
+          return next;
+        });
+        if (batches.length > 1) {
+          setBatchPicker({
+            productId: id,
+            title: `${product.sku} - ${product.name}`,
+            batches,
+          });
+          return;
+        }
+        addProduct(id, batches[0]?.expiry);
+      })
+      .catch(() => addProduct(id));
   }
 
   function loadSource(reference: string) {
@@ -478,7 +547,7 @@ export function TransactionForm({
         kindId === "adjustment"
           ? items.map((line) => ({
               ...line,
-              currentStock: qoh(line.productId),
+              currentStock: qoh(line.productId, line),
             }))
           : items,
       total,
@@ -594,7 +663,13 @@ export function TransactionForm({
   const priceLabel = kind.price === "cost" ? t.netUnitCost : t.netUnitPrice;
   // Stock adjustments show the stock now and the stock after saving.
   const isAdjust = kind.price === "none";
-  const qoh = (productId: string) => {
+  const qoh = (productId: string, line?: Pick<LineItem, "expiry" | "currentStock">) => {
+    // An adjustment line for one expiry batch counts that batch only.
+    if (isAdjust && line?.expiry !== undefined) {
+      const known = batchQty[`${productId}|${line.expiry}`];
+      if (known !== undefined) return round(known);
+      if (line.currentStock !== undefined) return round(line.currentStock);
+    }
     const product = products.find((item) => item.id === productId);
     const now = product ? stockAt(product, form) : 0;
     // When editing, this record's own change is already in the stock.
@@ -612,7 +687,7 @@ export function TransactionForm({
   };
   const newQoh = (line: LineItem) =>
     round(
-      qoh(line.productId) +
+      qoh(line.productId, line) +
         (line.type === "subtraction" ? -line.quantity : line.quantity),
     );
   // An adjustment's lines hold the change, but the footer shows what the
@@ -922,7 +997,7 @@ export function TransactionForm({
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                if (matches[0]) addProduct(matches[0].id);
+                if (matches[0]) chooseProduct(matches[0].id);
               }
             }}
           />
@@ -933,7 +1008,7 @@ export function TransactionForm({
                   <li key={product.id}>
                     <button
                       type="button"
-                      onClick={() => addProduct(product.id)}
+                      onClick={() => chooseProduct(product.id)}
                     >
                       {product.sku} - {product.name}
                     </button>
@@ -998,7 +1073,7 @@ export function TransactionForm({
                   </td>
                 );
                 return (
-                  <tr key={line.productId}>
+                  <tr key={`${line.productId}|${line.expiry ?? ""}`}>
                     <td>
                       {line.code} - {line.name}
                     </td>
@@ -1043,7 +1118,7 @@ export function TransactionForm({
                           aria-label={t.quantity}
                           value={newQoh(line)}
                           onChange={(next) => {
-                            const delta = round(next - qoh(line.productId));
+                            const delta = round(next - qoh(line.productId, line));
                             change({
                               type: delta < 0 ? "subtraction" : "addition",
                               quantity: Math.abs(delta),
@@ -1246,6 +1321,52 @@ export function TransactionForm({
           </button>
         </div>
       </form>
+
+      {batchPicker && (
+        <Modal
+          open
+          size="sm"
+          onClose={() => setBatchPicker(null)}
+          title={l(["Choose expiry batch", "ជ្រើសបាច់តាមថ្ងៃផុតកំណត់"])}
+          intro={l([
+            `${batchPicker.title} has more than one expiry batch in this warehouse. Choose the batch this adjustment changes.`,
+            `${batchPicker.title} មានបាច់ថ្ងៃផុតកំណត់ច្រើនជាងមួយក្នុងឃ្លាំងនេះ។ សូមជ្រើសបាច់ដែលត្រូវកែ។`,
+          ])}
+          footer={
+            <button
+              className="btn btn-default"
+              type="button"
+              onClick={() => setBatchPicker(null)}
+            >
+              {t.close}
+            </button>
+          }
+        >
+          <div className="batch-picker">
+            {batchPicker.batches.map((batch) => (
+              <button
+                key={batch.expiry ?? "none"}
+                className="btn btn-default"
+                type="button"
+                onClick={() => {
+                  addProduct(batchPicker.productId, batch.expiry);
+                  setBatchPicker(null);
+                }}
+              >
+                <span>
+                  {batch.expiry
+                    ? formatDate(batch.expiry)
+                    : l([
+                        "No expiry recorded",
+                        "មិនបានកត់ថ្ងៃផុតកំណត់",
+                      ])}
+                </span>
+                <span>{formatNumber(batch.quantity, 3)}</span>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
     </Box>
   );
 }
