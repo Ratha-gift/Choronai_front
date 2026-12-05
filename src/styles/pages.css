@@ -1853,3 +1853,16 @@ label.btn.disabled {
 .product-sales-report .combo-part-row td:nth-child(2) {
   padding-left: 28px;
 }
+
+/* Stock adjustment: pick the expiry batch to change. */
+.batch-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.batch-picker .btn {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+}

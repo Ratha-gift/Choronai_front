@@ -11,6 +11,7 @@ import {
   MOBILE_DEFAULTS,
   MOBILE_SETTINGS_KEY,
   type MobileBanner,
+  type MobileCatalogAlbum,
   type MobileSettings,
 } from "./mobile-defaults";
 
@@ -34,6 +35,13 @@ function normalize(settings: MobileSettings): MobileSettings {
       start: text(banner.start),
       end: text(banner.end),
     })),
+    catalogAlbums: (settings.catalogAlbums ?? []).map((album) => ({
+      ...album,
+      title: text(album.title),
+      images: (album.images ?? []).map(text),
+      start: text(album.start),
+      end: text(album.end),
+    })),
   };
 }
 
@@ -48,6 +56,24 @@ const blankBanner = (): MobileBanner => ({
   start: "",
   end: "",
 });
+
+const blankAlbum = (): MobileCatalogAlbum => ({
+  id: makeId(),
+  title: "",
+  images: [],
+  active: true,
+  start: "",
+  end: "",
+});
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
 
 export function MobileAppSettingsPage() {
   const { l, t } = useLanguage();
@@ -69,6 +95,38 @@ export function MobileAppSettingsPage() {
         banner.id === id ? { ...banner, ...patch } : banner,
       ),
     }));
+  const setAlbum = (id: string, patch: Partial<MobileCatalogAlbum>) =>
+    setValues((old) => ({
+      ...old,
+      catalogAlbums: old.catalogAlbums.map((album) =>
+        album.id === id ? { ...album, ...patch } : album,
+      ),
+    }));
+  const addAlbumImages = async (id: string, files: File[]) => {
+    const images: string[] = [];
+    for (const file of files) {
+      if (file.size > 2 * 1024 * 1024) {
+        notify(
+          l([
+            "Choose an image smaller than 2 MB",
+            "សូមជ្រើសរូបភាពតូចជាង 2 MB",
+          ]),
+          "error",
+        );
+        continue;
+      }
+      images.push(await readAsDataUrl(file));
+    }
+    if (images.length === 0) return;
+    setValues((old) => ({
+      ...old,
+      catalogAlbums: old.catalogAlbums.map((album) =>
+        album.id === id
+          ? { ...album, images: [...album.images, ...images] }
+          : album,
+      ),
+    }));
+  };
 
   const save = async () => {
     setBusy(true);
@@ -86,8 +144,20 @@ export function MobileAppSettingsPage() {
             : banner,
         ),
       );
-      setSaved({ ...values, banners });
-      setValues((old) => ({ ...old, banners }));
+      const catalogAlbums = await Promise.all(
+        values.catalogAlbums.map(async (album) => ({
+          ...album,
+          images: await Promise.all(
+            album.images.map(async (image) =>
+              image.startsWith("data:")
+                ? (await uploadOrKeep(image, "business-images")).url
+                : image,
+            ),
+          ),
+        })),
+      );
+      setSaved({ ...values, banners, catalogAlbums });
+      setValues((old) => ({ ...old, banners, catalogAlbums }));
       notify(t.settingsSaved);
     } finally {
       setBusy(false);
@@ -252,6 +322,9 @@ export function MobileAppSettingsPage() {
                       {l(["Product", "ទំនិញ"])}
                     </option>
                     <option value="link">{l(["Web link", "តំណវែប"])}</option>
+                    <option value="catalog">
+                      {l(["E-catalog", "E-catalog"])}
+                    </option>
                   </select>
                 </Field>
                 <Field
@@ -263,13 +336,20 @@ export function MobileAppSettingsPage() {
                         ? l(["Product ID", "ID ទំនិញ"])
                         : banner.action === "link"
                           ? "https://…"
-                          : l(["No action", "គ្មានសកម្មភាព"])
+                          : banner.action === "catalog"
+                            ? l([
+                                "Opens the E-catalog albums",
+                                "បើក album E-catalog",
+                              ])
+                            : l(["No action", "គ្មានសកម្មភាព"])
                   }
                 >
                   <input
                     className="form-control"
                     value={banner.target}
-                    disabled={banner.action === "none"}
+                    disabled={
+                      banner.action === "none" || banner.action === "catalog"
+                    }
                     onChange={(event) =>
                       setBanner(banner.id, { target: event.target.value })
                     }
@@ -359,6 +439,166 @@ export function MobileAppSettingsPage() {
             }
           >
             {l(["+ Add banner", "+ បន្ថែមបដា"])}
+          </button>
+        </Fieldset>
+
+        <Fieldset
+          legend={l([
+            `E-catalog albums (${values.catalogAlbums.length})`,
+            `Album E-catalog (${values.catalogAlbums.length})`,
+          ])}
+        >
+          <p className="help-note">
+            {l([
+              "Pictures guests browse in the app's E-catalog. The first picture is used as the album cover. A banner with action “E-catalog” opens this page.",
+              "រូបភាពដែលភ្ញៀវមើលក្នុង E-catalog របស់ app។ រូបទី១ ប្រើជារូបគម្រប album។ បដាដែលកំណត់ «E-catalog» នឹងបើកទំព័រនេះ។",
+            ])}
+          </p>
+
+          {values.catalogAlbums.map((album, index) => (
+            <div
+              className="shop-card"
+              key={album.id}
+              style={{ marginBottom: 12 }}
+            >
+              <header>
+                <b>
+                  {l(["Album", "Album"])} #{index + 1}
+                </b>
+                <button
+                  type="button"
+                  className="btn btn-default"
+                  style={{ marginLeft: "auto" }}
+                  onClick={() =>
+                    set({
+                      catalogAlbums: values.catalogAlbums.filter(
+                        (row) => row.id !== album.id,
+                      ),
+                    })
+                  }
+                >
+                  {l(["Remove", "លុប"])}
+                </button>
+              </header>
+
+              <FormGrid columns={3}>
+                <Field label={l(["Title", "ចំណងជើង"])}>
+                  <input
+                    className="form-control"
+                    value={album.title}
+                    onChange={(event) =>
+                      setAlbum(album.id, { title: event.target.value })
+                    }
+                  />
+                </Field>
+                <Field label={l(["Starts", "ចាប់ផ្តើម"])}>
+                  <input
+                    className="form-control"
+                    type="date"
+                    value={album.start}
+                    onChange={(event) =>
+                      setAlbum(album.id, { start: event.target.value })
+                    }
+                  />
+                </Field>
+                <Field label={l(["Ends", "បញ្ចប់"])}>
+                  <input
+                    className="form-control"
+                    type="date"
+                    value={album.end}
+                    onChange={(event) =>
+                      setAlbum(album.id, { end: event.target.value })
+                    }
+                  />
+                </Field>
+                <Field
+                  label={l(["Pictures", "រូបភាព"])}
+                  full
+                  hint={l([
+                    "Select several pictures at once. Max 2 MB each.",
+                    "ជ្រើសរូបភាពច្រើនក្នុងពេលតែមួយ។ អតិបរមា 2 MB ក្នុងមួយរូប។",
+                  ])}
+                >
+                  <input
+                    className="form-control"
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg"
+                    onChange={(event) => {
+                      const files = Array.from(event.target.files ?? []);
+                      event.target.value = "";
+                      void addAlbumImages(album.id, files);
+                    }}
+                  />
+                  {album.images.length > 0 ? (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 8,
+                        marginTop: 8,
+                      }}
+                    >
+                      {album.images.map((image, imageIndex) => (
+                        <div
+                          key={`${album.id}-${imageIndex}`}
+                          style={{ position: "relative" }}
+                        >
+                          <img
+                            src={image}
+                            alt=""
+                            style={{
+                              width: 96,
+                              height: 96,
+                              objectFit: "cover",
+                              borderRadius: 8,
+                              border: "1px solid #e3e9f2",
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-default"
+                            title={l(["Remove", "លុប"])}
+                            style={{
+                              position: "absolute",
+                              top: -6,
+                              right: -6,
+                              padding: "0 7px",
+                            }}
+                            onClick={() =>
+                              setAlbum(album.id, {
+                                images: album.images.filter(
+                                  (_, i) => i !== imageIndex,
+                                ),
+                              })
+                            }
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </Field>
+                <Toggle
+                  label={l(["Active", "ដំណើរការ"])}
+                  checked={album.active}
+                  onChange={(active) => setAlbum(album.id, { active })}
+                />
+              </FormGrid>
+            </div>
+          ))}
+
+          <button
+            type="button"
+            className="btn btn-default"
+            onClick={() =>
+              set({
+                catalogAlbums: [...values.catalogAlbums, blankAlbum()],
+              })
+            }
+          >
+            {l(["+ Add album", "+ បន្ថែម album"])}
           </button>
         </Fieldset>
 

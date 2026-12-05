@@ -1,4 +1,9 @@
-export type MobileBannerAction = "none" | "category" | "product" | "link";
+export type MobileBannerAction =
+  | "none"
+  | "category"
+  | "product"
+  | "link"
+  | "catalog";
 
 export type MobileBanner = {
   id: string;
@@ -7,6 +12,16 @@ export type MobileBanner = {
   image: string;
   action: MobileBannerAction;
   target: string;
+  active: boolean;
+  start: string;
+  end: string;
+};
+
+/** An E-catalog album: pictures shown in the app's photo gallery. */
+export type MobileCatalogAlbum = {
+  id: string;
+  title: string;
+  images: string[];
   active: boolean;
   start: string;
   end: string;
@@ -23,6 +38,7 @@ export type MobileSettings = {
   showRecommended: boolean;
   showLatest: boolean;
   banners: MobileBanner[];
+  catalogAlbums: MobileCatalogAlbum[];
 };
 
 export const MOBILE_SETTINGS_KEY = "choronai-mobile-settings-v1";
@@ -37,4 +53,5 @@ export const MOBILE_DEFAULTS: MobileSettings = {
   showRecommended: true,
   showLatest: true,
   banners: [],
+  catalogAlbums: [],
 };

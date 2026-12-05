@@ -79,7 +79,11 @@ export function usePresenceHeartbeat(username?: string) {
       save(presence);
     }
 
-    localStorage.setItem(LAST_ACTIVE_USER_KEY, currentUsername);
+    try {
+      localStorage.setItem(LAST_ACTIVE_USER_KEY, currentUsername);
+    } catch {
+      // Presence is informational; a full quota must not break the page.
+    }
 
     const beat = () => {
       const current = parse(localStorage.getItem(KEY));
