@@ -43,12 +43,16 @@ export async function GET(request: Request) {
   if (useLocal()) return localGet(request);
   try {
     // Pass the browser's ?revision= on: Laravel answers { unchanged } when
-    // nothing was saved since.
-    const revision = new URL(request.url).searchParams.get("revision");
-    const path = /^\d+$/.test(revision ?? "")
-      ? `frontend/workspace?revision=${revision}`
-      : "frontend/workspace";
-    return await relay(await apiRequest(path));
+    // nothing was saved since. ?meta=1 asks for the revision alone (a
+    // conflict retry needs no collections).
+    const params = new URL(request.url).searchParams;
+    const revision = params.get("revision");
+    const query = /^\d+$/.test(revision ?? "")
+      ? `?revision=${revision}`
+      : params.get("meta") === "1"
+        ? "?meta=1"
+        : "";
+    return await relay(await apiRequest(`frontend/workspace${query}`));
   } catch {
     return unreachable();
   }

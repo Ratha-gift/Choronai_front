@@ -5,6 +5,7 @@ import { SEED } from "@/data/seed";
 import {
   applyRemote,
   applyRemoteChanges,
+  applyRemotePatch,
   isHistoryKey,
   markLaravelMode,
 } from "./store";
@@ -60,29 +61,10 @@ function diff(base: unknown, next: unknown): Ops {
   return { value: next };
 }
 
-/** Replays ops on the server's current value. */
-function replay(theirs: unknown, ops: Ops): unknown {
-  if ("rows" in ops) {
-    const rows = (isRows(theirs) ? theirs : []).filter(
-      (row) => !ops.rows.remove.includes(String(row.id)),
-    );
-    for (const row of ops.rows.upsert) {
-      const at = rows.findIndex((item) => String(item.id) === String(row.id));
-      if (at >= 0) rows[at] = row;
-      else rows.push(row);
-    }
-    return rows;
-  }
-  if ("fields" in ops) {
-    const merged = { ...(isPlain(theirs) ? theirs : {}), ...ops.fields };
-    ops.removed.forEach((key) => delete merged[key]);
-    return merged;
-  }
-  return ops.value;
-}
 /** The wire form of a commit: its patch, or the whole collections when the
  *  change has no patch (the first import and older saved outboxes).
- *  `partial` asks for only the touched collections back (see flush). */
+ *  `partial` asks for only the touched collections back (see flush);
+ *  `patch` asks for only the rows it wrote, to merge by id. */
 function payload(commit: Commit) {
   if (!commit.ops) return commit;
   return {
@@ -90,6 +72,7 @@ function payload(commit: Commit) {
     revision: commit.revision,
     ops: commit.ops,
     partial: true,
+    patch: true,
   };
 }
 const sharedKeys = new Set([
@@ -274,10 +257,20 @@ export async function flush() {
       revision = result.revision;
       queue.shift();
       persist();
-      // A commit answer lists only the collections that commit touched
-      // (`partial`); merge those instead of replacing the whole workspace.
-      if (!queue.length && !Object.keys(draft).length && result.data) {
-        if (result.partial) applyRemoteChanges(result.data);
+      // A commit answer lists only what that commit touched: patched rows to
+      // merge by id, whole collections for what a sale moves.
+      if (
+        !queue.length &&
+        !Object.keys(draft).length &&
+        (result.data || result.full || result.removed)
+      ) {
+        if (result.patch)
+          applyRemotePatch(
+            result.data ?? {},
+            result.removed ?? {},
+            result.full ?? {},
+          );
+        else if (result.partial) applyRemoteChanges(result.data);
         else applyRemote(result.data);
       }
     }
@@ -416,36 +409,28 @@ export async function connectWorkspace(user: string, owner: boolean) {
   }
 }
 /**
- * Rebuilds every queued commit on the server's current data: each commit's
- * own added / changed / removed rows (or settings fields) are applied on
- * top of what other devices saved meanwhile. Returns false when a commit
- * cannot be replayed (older outbox without ops) or the server is not there.
+ * Retries queued commits on the server's current revision after a conflict.
+ * The commits travel as their own row patches, so only the revision number
+ * is needed here — fetching the workspace again made every 409 heavy.
+ * Returns false when a commit cannot be replayed (older outbox without ops)
+ * or the server is not there.
  */
 async function rebase(): Promise<boolean> {
   if (!queue.every((commit) => commit.ops)) return false;
-  let remote: { revision: number; data: Changes };
+  let remote: { revision: number };
   try {
-    const response = await fetch("/api/workspace", { cache: "no-store" });
+    const response = await fetch("/api/workspace?meta=1", { cache: "no-store" });
     if (!response.ok) return false;
     remote = await response.json();
   } catch {
     return false;
   }
-  const running: Changes = { ...remote.data };
-  queue = queue.map((commit, index) => {
-    const changes: Changes = {};
-    for (const [key, ops] of Object.entries(commit.ops!)) {
-      changes[key] = replay(running[key], ops);
-      running[key] = changes[key];
-    }
+  queue = queue.map((commit, index) => ({
+    ...commit,
     // A new id: the rejected commit was not stored on the server.
-    return {
-      ...commit,
-      id: makeId(),
-      revision: remote.revision + index,
-      changes,
-    };
-  });
+    id: makeId(),
+    revision: remote.revision + index,
+  }));
   revision = remote.revision;
   persist();
   return true;
