@@ -66,6 +66,8 @@ export type Transaction = Row & {
   /** Cash goes by the 100 ៛ note: what the customer was charged and given back. */
   totalBeforeRounding?: number;
   rounding?: number;
+  /** False when paid by USD/QR/card: the total is charged exactly. */
+  roundCash?: boolean;
   tendered?: number;
   changeBeforeRounding?: number;
   changeDue?: number;
