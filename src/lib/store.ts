@@ -259,6 +259,55 @@ export function applyRemoteChanges(data: Record<string, unknown>) {
   });
 }
 
+/**
+ * A patched commit answer carries only the rows it wrote: merge them by id
+ * and drop the removed ids, leaving the rest of each collection in place.
+ * `full` holds collections that changed too much to patch (settings, points).
+ */
+export function applyRemotePatch(
+  rows: Record<string, unknown>,
+  removed: Record<string, unknown>,
+  full: Record<string, unknown>,
+) {
+  const touched = new Set([
+    ...Object.keys(rows),
+    ...Object.keys(removed),
+    ...Object.keys(full),
+  ]);
+  for (const key of touched) {
+    if (!isSharedKey(key)) continue;
+    let value: unknown = key in full ? full[key] : cache.get(key);
+    if (Array.isArray(rows[key])) {
+      const list = Array.isArray(value) ? [...value] : [];
+      for (const row of rows[key] as { id: unknown }[]) {
+        const at = list.findIndex(
+          (item) => String((item as { id?: unknown })?.id) === String(row?.id),
+        );
+        if (at >= 0) list[at] = row;
+        else list.push(row);
+      }
+      value = list;
+    }
+    if (Array.isArray(removed[key])) {
+      const gone = new Set((removed[key] as unknown[]).map(String));
+      value = (Array.isArray(value) ? value : []).filter(
+        (row) => !gone.has(String((row as { id?: unknown })?.id)),
+      );
+    }
+    if (value === undefined) continue;
+    cache.set(key, value);
+    if (!persistLocally(key)) continue;
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      notify("Browser storage is full; server data loaded in memory.");
+    }
+  }
+  listeners.forEach((set, key) => {
+    if (isSharedKey(key) && touched.has(key)) set.forEach((listener) => listener());
+  });
+}
+
 function subscribe(key: string, listener: Listener) {
   const set = listeners.get(key) ?? new Set<Listener>();
   listeners.set(key, set);
