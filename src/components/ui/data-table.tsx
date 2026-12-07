@@ -159,8 +159,14 @@ export function DataTable<T extends { id: string }>({
   /**
    * WeERP-style bar above the table: Branch, Start Date, End Date, Submit
    * (today by default), then "Show N" on the left and Search on the right.
+   * `alwaysShow` keeps rows that are current state rather than history
+   * (an open register) visible whatever period is chosen.
    */
-  periodFilter?: { branchKey?: string; dateKey: string };
+  periodFilter?: {
+    branchKey?: string;
+    dateKey: string;
+    alwaysShow?: (record: Record<string, unknown>) => boolean;
+  };
   /** False hides the period form (its dates still apply). */
   periodOpen?: boolean;
   /** Extra count/summary shown in the footer, from the filtered rows. */
@@ -202,6 +208,9 @@ export function DataTable<T extends { id: string }>({
         String(record[periodFilter.branchKey] ?? "") !== period.branch
       )
         return false;
+      // An open shift is today's state, not a dated row: it must not vanish
+      // from the registers list when the page shows another day.
+      if (periodFilter.alwaysShow?.(record)) return true;
       const time = new Date(String(record[periodFilter.dateKey])).getTime();
       if (Number.isNaN(time)) return false;
       // Minute precision: "End 12:30" includes the whole 12:30 minute.
