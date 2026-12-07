@@ -33,6 +33,10 @@ export type MobileSettings = {
   announcement: string;
   telegramUrl: string;
   facebookUrl: string;
+  /** Contact & Support rows: phone numbers you can tap to call. */
+  supportPhones: string[];
+  /** Contact & Support rows: Telegram links (one per account). */
+  supportTelegrams: string[];
   pointsEnabled: boolean;
   showPromotions: boolean;
   showRecommended: boolean;
@@ -48,6 +52,8 @@ export const MOBILE_DEFAULTS: MobileSettings = {
   announcement: "",
   telegramUrl: "",
   facebookUrl: "",
+  supportPhones: [],
+  supportTelegrams: [],
   pointsEnabled: false,
   showPromotions: true,
   showRecommended: true,
