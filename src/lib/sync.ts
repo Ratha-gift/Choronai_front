@@ -443,9 +443,11 @@ export async function refreshWorkspace() {
     return;
   }
   try {
-    // With the revision we already have, the server answers { unchanged }
-    // without sending every collection again when nothing was saved since.
-    const response = await fetch(`/api/workspace?revision=${revision}`, {
+    // Ask only for what was saved after this tab's revision: the Laravel
+    // change log answers with those rows, not every collection. The local
+    // file backend has no log, so it keeps its revision poll.
+    const query = usesLaravel() ? `?since=${revision}` : `?revision=${revision}`;
+    const response = await fetch(`/api/workspace${query}`, {
       cache: "no-store",
     });
     if (response.status === 401) {
@@ -454,9 +456,18 @@ export async function refreshWorkspace() {
     }
     if (!response.ok) return;
     const remote = await response.json();
-    if (!remote.unchanged && remote.revision !== revision) {
+    if (!remote.unchanged && typeof remote.revision === "number") {
       revision = remote.revision;
-      applyRemote(remote.data);
+      if (remote.delta)
+        applyRemotePatch(
+          remote.data ?? {},
+          remote.removed ?? {},
+          remote.full ?? {},
+        );
+      else
+        // A reset (the log no longer reaches this revision) or a server
+        // without a change log answers with the whole workspace.
+        applyRemote(remote.data ?? {});
       persist();
     }
     emit("synced");

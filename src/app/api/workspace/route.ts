@@ -42,16 +42,19 @@ const unreachable = () =>
 export async function GET(request: Request) {
   if (useLocal()) return localGet(request);
   try {
-    // Pass the browser's ?revision= on: Laravel answers { unchanged } when
-    // nothing was saved since. ?meta=1 asks for the revision alone (a
-    // conflict retry needs no collections).
+    // Pass the browser's ?since= on: Laravel answers with only the rows saved
+    // after that revision (the change log). ?revision= is the older poll, and
+    // ?meta=1 asks for the revision alone (a conflict retry needs no data).
     const params = new URL(request.url).searchParams;
+    const since = params.get("since");
     const revision = params.get("revision");
-    const query = /^\d+$/.test(revision ?? "")
-      ? `?revision=${revision}`
-      : params.get("meta") === "1"
-        ? "?meta=1"
-        : "";
+    const query = /^\d+$/.test(since ?? "")
+      ? `?since=${since}`
+      : /^\d+$/.test(revision ?? "")
+        ? `?revision=${revision}`
+        : params.get("meta") === "1"
+          ? "?meta=1"
+          : "";
     return await relay(await apiRequest(`frontend/workspace${query}`));
   } catch {
     return unreachable();
