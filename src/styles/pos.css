@@ -1233,10 +1233,11 @@
   }
   /* Thermal paper prints every grey tint as sparse dots: pure black stays
      sharp, and 4mm side padding keeps the right-aligned money inside the
-     ~72mm printable area of an 80mm head. */
+     ~72mm printable area of an 80mm head. Nothing on the slip is italic. */
   .pos .receipt,
   .pos .receipt * {
     color: #000;
+    font-style: normal;
   }
   .pos .receipt td,
   .pos .receipt th,
@@ -1259,6 +1260,14 @@
   }
   /* Khmer small text needs the full 13px on thermal; 12px fills in. */
   .pos .receipt .receipt-meta p {
+    font-size: 13px;
+  }
+  /* The payment labels and their riel lines are grey 11px on screen, and
+     their own rules are more specific than the black rule above: on thermal
+     they print as sparse dots. Same black 13px as the amounts around them. */
+  .pos .receipt .receipt-payment span,
+  .pos .receipt .receipt-payment small {
+    color: #000;
     font-size: 13px;
   }
   .pos .receipt .receipt-paid {
