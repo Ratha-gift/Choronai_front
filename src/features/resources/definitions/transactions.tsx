@@ -263,7 +263,12 @@ export const transactionResources: ResourceDef[] = [
     noun: ["Register", "បញ្ជរ"],
     icon: "lock",
     initialSort: { key: "openedAt", desc: true },
-    periodFilter: { dateKey: "openedAt" },
+    periodFilter: {
+      dateKey: "openedAt",
+      // A shift still open is current state: it stays on this page even when
+      // the period shows another day (a forgotten shift must keep showing).
+      alwaysShow: (row) => row.status === "open",
+    },
     canEdit: false,
     columns: [
       col("openedAt", "Opened", "បើក", "datetime"),

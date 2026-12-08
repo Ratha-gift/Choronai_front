@@ -2034,6 +2034,19 @@ function ProductSalePanel({
 /** Off for now: invoices start with the branch name. Set true to print it. */
 const SHOW_RECEIPT_LOGO = false;
 
+/**
+ * Print with the shop fonts already in place. On the first slip Chrome can
+ * otherwise fall back to a system Khmer face that reads slanted; the wait is
+ * capped so a till with no connection still prints.
+ */
+function printWithFonts() {
+  const ready = document.fonts?.ready ?? Promise.resolve();
+  const cap = new Promise<void>((resolve) =>
+    window.setTimeout(resolve, 1500),
+  );
+  void Promise.race([ready, cap]).then(() => window.print());
+}
+
 export function Receipt({
   title,
   record,
@@ -2108,7 +2121,7 @@ export function Receipt({
     const done = () => closeRef.current();
     window.addEventListener("afterprint", done);
     const timer = autoPrint
-      ? window.setTimeout(() => window.print(), 300)
+      ? window.setTimeout(printWithFonts, 300)
       : undefined;
     return () => {
       window.removeEventListener("afterprint", done);
@@ -2166,7 +2179,7 @@ export function Receipt({
           <button className="btn btn-default" onClick={onClose}>
             {t.close}
           </button>
-          <button className="btn btn-primary" onClick={() => window.print()}>
+          <button className="btn btn-primary" onClick={printWithFonts}>
             <Icon name="print" size={14} /> {t.print}
           </button>
         </>

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Box } from "@/components/ui/box";
 import { Field, Fieldset, FormGrid } from "@/components/ui/fields";
 import { useLanguage } from "@/i18n";
@@ -18,6 +18,8 @@ import {
 // Values arrive from the server settings, where an unset text field is null.
 // Inputs need a string, and null would make them uncontrolled after a change.
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+const list = (value: unknown) =>
+  Array.isArray(value) ? value.map((row) => text(row)) : [];
 
 function normalize(settings: MobileSettings): MobileSettings {
   return {
@@ -26,6 +28,8 @@ function normalize(settings: MobileSettings): MobileSettings {
     announcement: text(settings.announcement),
     telegramUrl: text(settings.telegramUrl),
     facebookUrl: text(settings.facebookUrl),
+    supportPhones: list(settings.supportPhones),
+    supportTelegrams: list(settings.supportTelegrams),
     banners: (settings.banners ?? []).map((banner) => ({
       ...banner,
       title: text(banner.title),
@@ -75,6 +79,27 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+type PushBroadcast = {
+  id: string;
+  title: string;
+  status: "queued" | "sending" | "sent" | "failed";
+  sentCount: number;
+  failedCount: number;
+  createdAt: string;
+};
+
+type BroadcastFeed = { tokenCount: number; items: PushBroadcast[] };
+
+async function fetchBroadcasts(): Promise<BroadcastFeed> {
+  const response = await fetch("/api/backend/mobile/broadcasts");
+  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  const data = await response.json();
+  return {
+    tokenCount: Number(data.tokenCount ?? 0),
+    items: Array.isArray(data.items) ? data.items : [],
+  };
+}
+
 export function MobileAppSettingsPage() {
   const { l, t } = useLanguage();
   const [saved, setSaved] = useStored<MobileSettings>(
@@ -86,8 +111,86 @@ export function MobileAppSettingsPage() {
   const [values, setValues] = useState<MobileSettings>(stored);
   const [busy, setBusy] = useState(false);
 
+  const [pushTitle, setPushTitle] = useState("");
+  const [pushBody, setPushBody] = useState("");
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState("");
+  const [tokenCount, setTokenCount] = useState(0);
+  const [broadcasts, setBroadcasts] = useState<PushBroadcast[]>([]);
+
+  const loadBroadcasts = useCallback(async () => {
+    const feed = await fetchBroadcasts();
+    setTokenCount(feed.tokenCount);
+    setBroadcasts(feed.items);
+    return feed;
+  }, []);
+
+  useEffect(() => {
+    void loadBroadcasts().catch(() => undefined);
+  }, [loadBroadcasts]);
+
+  const sendPush = async () => {
+    const title = pushTitle.trim();
+    const body = pushBody.trim();
+    if (!title || !body) {
+      setPushError(
+        l(["Write a title and a message first.", "សូមសរសេរចំណងជើង និងសារជាមុន។"]),
+      );
+      return;
+    }
+
+    setPushBusy(true);
+    setPushError("");
+    try {
+      const response = await fetch("/api/backend/mobile/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, body }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(
+          String(result.message || `Request failed (${response.status})`),
+        );
+      }
+      const created = await response.json().catch(() => null);
+      setPushTitle("");
+      setPushBody("");
+
+      // The queue sends in the background; follow this row until it finishes.
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const feed = await loadBroadcasts();
+        const row = feed.items.find((item) => item.id === created?.id);
+        if (row && row.status !== "queued" && row.status !== "sending") {
+          notify(
+            row.status === "sent"
+              ? l([
+                  `Sent to ${row.sentCount} phone(s)`,
+                  `បានផ្ញើទៅ ${row.sentCount} ទូរស័ព្ទ`,
+                ])
+              : l(["The send failed.", "ការផ្ញើបរាជ័យ។"]),
+            row.status === "sent" ? "success" : "error",
+          );
+          break;
+        }
+      }
+    } catch (error) {
+      setPushError(
+        error instanceof Error
+          ? error.message
+          : l(["Cannot send the message.", "មិនអាចផ្ញើសារបានទេ។"]),
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   const set = (patch: Partial<MobileSettings>) =>
     setValues((old) => ({ ...old, ...patch }));
+  const updatePhones = (supportPhones: string[]) => set({ supportPhones });
+  const updateTelegrams = (supportTelegrams: string[]) =>
+    set({ supportTelegrams });
   const setBanner = (id: string, patch: Partial<MobileBanner>) =>
     setValues((old) => ({
       ...old,
@@ -156,8 +259,26 @@ export function MobileAppSettingsPage() {
           ),
         })),
       );
-      setSaved({ ...values, banners, catalogAlbums });
-      setValues((old) => ({ ...old, banners, catalogAlbums }));
+      const supportPhones = values.supportPhones
+        .map((row) => row.trim())
+        .filter(Boolean);
+      const supportTelegrams = values.supportTelegrams
+        .map((row) => row.trim())
+        .filter(Boolean);
+      setSaved({
+        ...values,
+        banners,
+        catalogAlbums,
+        supportPhones,
+        supportTelegrams,
+      });
+      setValues((old) => ({
+        ...old,
+        banners,
+        catalogAlbums,
+        supportPhones,
+        supportTelegrams,
+      }));
       notify(t.settingsSaved);
     } finally {
       setBusy(false);
@@ -187,22 +308,6 @@ export function MobileAppSettingsPage() {
                 className="form-control"
                 value={values.shopName}
                 onChange={(event) => set({ shopName: event.target.value })}
-              />
-            </Field>
-            <Field label="Telegram">
-              <input
-                className="form-control"
-                placeholder="https://t.me/..."
-                value={values.telegramUrl}
-                onChange={(event) => set({ telegramUrl: event.target.value })}
-              />
-            </Field>
-            <Field label="Facebook">
-              <input
-                className="form-control"
-                placeholder="https://facebook.com/..."
-                value={values.facebookUrl}
-                onChange={(event) => set({ facebookUrl: event.target.value })}
               />
             </Field>
             <Field
@@ -243,6 +348,120 @@ export function MobileAppSettingsPage() {
               onChange={(pointsEnabled) => set({ pointsEnabled })}
             />
           </div>
+        </Fieldset>
+
+        <Fieldset
+          legend={l(["Contact & support", "ទំនាក់ទំនង និងជំនួយ"])}
+        >
+          <p className="help-note">
+            {l([
+              "Shown in the app under Settings → Contact & Support. Guests can call a phone number or open a Telegram account with one tap.",
+              "បង្ហាញក្នុង app នៅ Settings → Contact & Support។ ភ្ញៀវអាចហៅលេខទូរស័ព្ទ ឬបើកគណនី Telegram ដោយចុចមួយដង។",
+            ])}
+          </p>
+
+          <Field label={l(["Phone numbers", "លេខទូរស័ព្ទ"])} full>
+            {values.supportPhones.map((phone, index) => (
+              <div
+                key={`phone:${index}`}
+                style={{ display: "flex", gap: 8, marginBottom: 6 }}
+              >
+                <input
+                  className="form-control"
+                  type="tel"
+                  placeholder="012 345 678"
+                  value={phone}
+                  onChange={(event) =>
+                    updatePhones(
+                      values.supportPhones.map((row, rowIndex) =>
+                        rowIndex === index ? event.target.value : row,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn btn-default"
+                  onClick={() =>
+                    updatePhones(
+                      values.supportPhones.filter(
+                        (_, rowIndex) => rowIndex !== index,
+                      ),
+                    )
+                  }
+                >
+                  {l(["Remove", "លុប"])}
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="btn btn-default"
+              onClick={() => updatePhones([...values.supportPhones, ""])}
+            >
+              {l(["+ Add phone", "+ បន្ថែមលេខ"])}
+            </button>
+          </Field>
+
+          <Field
+            label={l(["Telegram accounts", "គណនី Telegram"])}
+            full
+            hint={l([
+              "One link per account, for example https://t.me/choronai.",
+              "តំណមួយក្នុងមួយគណនី ឧទាហរណ៍ https://t.me/choronai។",
+            ])}
+          >
+            {values.supportTelegrams.map((url, index) => (
+              <div
+                key={`telegram:${index}`}
+                style={{ display: "flex", gap: 8, marginBottom: 6 }}
+              >
+                <input
+                  className="form-control"
+                  placeholder="https://t.me/..."
+                  value={url}
+                  onChange={(event) =>
+                    updateTelegrams(
+                      values.supportTelegrams.map((row, rowIndex) =>
+                        rowIndex === index ? event.target.value : row,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn btn-default"
+                  onClick={() =>
+                    updateTelegrams(
+                      values.supportTelegrams.filter(
+                        (_, rowIndex) => rowIndex !== index,
+                      ),
+                    )
+                  }
+                >
+                  {l(["Remove", "លុប"])}
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="btn btn-default"
+              onClick={() =>
+                updateTelegrams([...values.supportTelegrams, ""])
+              }
+            >
+              {l(["+ Add Telegram", "+ បន្ថែម Telegram"])}
+            </button>
+          </Field>
+
+          <Field label="Facebook">
+            <input
+              className="form-control"
+              placeholder="https://facebook.com/..."
+              value={values.facebookUrl}
+              onChange={(event) => set({ facebookUrl: event.target.value })}
+            />
+          </Field>
         </Fieldset>
 
         <Fieldset
@@ -600,6 +819,93 @@ export function MobileAppSettingsPage() {
           >
             {l(["+ Add album", "+ បន្ថែម album"])}
           </button>
+        </Fieldset>
+
+        <Fieldset legend={l(["Push notification", "ជូនដំណឹង Push"])}>
+          <p className="help-note">
+            {l([
+              "Sends a message to the phones that have the app installed and notifications allowed. This is not the announcement line or a banner: it appears in the phone's notification tray.",
+              "ផ្ញើសារទៅទូរស័ព្ទដែលបានដំឡើង app និងអនុញ្ញាតជូនដំណឹង។ នេះមិនមែនជាបន្ទាត់សេចក្តីជូនដំណឹង ឬបដាទេ៖ វាបង្ហាញនៅផ្ទាំងជូនដំណឹងរបស់ទូរស័ព្ទ។",
+            ])}
+          </p>
+
+          <FormGrid columns={2}>
+            <Field label={l(["Title", "ចំណងជើង"])}>
+              <input
+                className="form-control"
+                maxLength={80}
+                value={pushTitle}
+                onChange={(event) => setPushTitle(event.target.value)}
+                placeholder={l([
+                  "Today's promotion",
+                  "ការផ្សព្វផ្សាយថ្ងៃនេះ",
+                ])}
+              />
+            </Field>
+            <Field
+              label={l(["Phones reachable", "ទូរស័ព្ទអាចទទួល"])}
+              hint={l([
+                "Phones that opened the app and allowed notifications.",
+                "ទូរស័ព្ទដែលបានបើក app និងអនុញ្ញាតជូនដំណឹង។",
+              ])}
+            >
+              <input className="form-control" value={tokenCount} readOnly />
+            </Field>
+            <Field label={l(["Message", "សារ"])} full>
+              <textarea
+                className="form-control"
+                rows={3}
+                maxLength={500}
+                value={pushBody}
+                onChange={(event) => setPushBody(event.target.value)}
+              />
+            </Field>
+          </FormGrid>
+
+          {pushError ? (
+            <p className="help-note" style={{ color: "#b3261e" }}>
+              {pushError}
+            </p>
+          ) : null}
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={pushBusy || tokenCount === 0}
+              onClick={() => void sendPush()}
+            >
+              {pushBusy
+                ? l(["Sending…", "កំពុងផ្ញើ…"])
+                : l(["Send to all phones", "ផ្ញើទៅទូរស័ព្ទទាំងអស់"])}
+            </button>
+            {tokenCount === 0 ? (
+              <span className="help-note">
+                {l([
+                  "No phone has registered yet.",
+                  "មិនទាន់មានទូរស័ព្ទចុះឈ្មោះទេ។",
+                ])}
+              </span>
+            ) : null}
+          </div>
+
+          {broadcasts.length > 0 ? (
+            <div style={{ marginTop: 14 }}>
+              <b>{l(["Recent sends", "ការផ្ញើថ្មីៗ"])}</b>
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                {broadcasts.slice(0, 5).map((item) => (
+                  <li key={item.id} className="help-note">
+                    {new Date(item.createdAt).toLocaleString()} · {item.title} ·{" "}
+                    {item.status === "failed"
+                      ? l(["failed", "បរាជ័យ"])
+                      : item.status === "sent"
+                        ? `${item.sentCount} ✓${item.failedCount ? ` ${item.failedCount} ✗` : ""}`
+                        : l(["sending…", "កំពុងផ្ញើ…"])}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </Fieldset>
 
         <button className="btn btn-primary" type="submit" disabled={busy}>

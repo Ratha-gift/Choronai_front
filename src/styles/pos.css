@@ -1226,10 +1226,49 @@
     max-width: none;
     margin: 0;
     padding: 4mm;
-    font-size: 12px;
+    font-size: 13px;
     color: #000;
     background: #fff;
     box-shadow: none;
+  }
+  /* Thermal paper prints every grey tint as sparse dots: pure black stays
+     sharp, and 4mm side padding keeps the right-aligned money inside the
+     ~72mm printable area of an 80mm head. Nothing on the slip is italic. */
+  .pos .receipt,
+  .pos .receipt * {
+    color: #000;
+    font-style: normal;
+  }
+  .pos .receipt td,
+  .pos .receipt th,
+  .pos .receipt-meta {
+    border-color: #000;
+  }
+  .pos .receipt tr.receipt-returned td,
+  .pos .receipt tr.receipt-returned-head td {
+    color: #000;
+  }
+  .pos .receipt tr.receipt-returned-head td {
+    background: none;
+  }
+  /* Khmer text at 400 weight fills in on thermal; 500 keeps the strokes
+     solid without changing the bold rows (700). */
+  .pos .receipt td,
+  .pos .receipt .receipt-meta p,
+  .pos .receipt-thanks {
+    font-weight: 500;
+  }
+  /* Khmer small text needs the full 13px on thermal; 12px fills in. */
+  .pos .receipt .receipt-meta p {
+    font-size: 13px;
+  }
+  /* The payment labels and their riel lines are grey 11px on screen, and
+     their own rules are more specific than the black rule above: on thermal
+     they print as sparse dots. Same black 13px as the amounts around them. */
+  .pos .receipt .receipt-payment span,
+  .pos .receipt .receipt-payment small {
+    color: #000;
+    font-size: 13px;
   }
   .pos .receipt .receipt-paid {
     border-color: #000;
@@ -1743,9 +1782,11 @@
   border-radius: 0 6px 6px 0;
 }
 
-/* Printing: fills 72 mm and 80 mm receipt paper; in the middle of wider paper.
-   Its own page has no margin, so the browser adds no address or date. */
+/* Printing: the page matches the printer's 80 mm x 297 mm paper exactly, so
+   Chrome prints at 1:1 instead of shrinking 80 mm content onto A4 (the main
+   cause of blurry receipts). No margin, so no address or date is added. */
 @page receipt {
+  size: 80mm 297mm;
   margin: 0;
 }
 @media print {
@@ -1757,7 +1798,9 @@
     width: 100%;
     max-width: 80mm;
     margin: 0 auto;
-    padding: 3mm 2mm;
+    /* 80 mm head has ~72 mm printable: 4 mm each side keeps the right
+       column inside it. */
+    padding: 3mm 4mm;
   }
   dialog.modal:has(.receipt) {
     max-width: none;
