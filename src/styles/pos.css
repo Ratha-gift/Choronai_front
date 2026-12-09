@@ -1790,8 +1790,19 @@
   margin: 0;
 }
 @media print {
+  /* A receipt opened from another page (POS Sales) must print alone. The list
+     page behind it also carries .print-area, and its layout keeps the slip on
+     the browser's default paper — Chrome then shrinks the 80 mm receipt to
+     fit, which is the blurry reprint. Only the dialog's ancestor chain and
+     the receipt itself survive; everything else leaves the page. */
+  body:has(.receipt) *:not(:has(.receipt), .receipt, .receipt *) {
+    display: none !important;
+  }
   .receipt.print-area {
     page: receipt;
+    /* Back in the flow: an absolutely positioned slip keeps the page on the
+       default paper size, so the named 80 mm page never starts. */
+    position: static;
     left: 0;
     right: 0;
     box-sizing: border-box;
