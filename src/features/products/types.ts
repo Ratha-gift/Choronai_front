@@ -33,6 +33,8 @@ export type Product = {
   price: number;
   image: string;
   sku: string;
+  /** Label scale number printed on weight labels (digits only). */
+  pluCode?: string | null;
   updatedAt: string | null;
   // Added after the first release; older saved products may not have them.
   cost?: number;

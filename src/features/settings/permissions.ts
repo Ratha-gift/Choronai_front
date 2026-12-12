@@ -98,6 +98,7 @@ const PAGE_PERMISSIONS: [RegExp, string][] = [
   [/^settings\/system/, "settings.system"],
   [/^settings\/mobile/, "settings.mobile"],
   [/^settings\/pos/, "settings.pos"],
+  [/^settings\/scale/, "settings.pos"],
   [/^settings\/categories/, "settings.categories"],
   [/^settings\/currencies/, "settings.currencies"],
   [/^settings\/tax-rates/, "settings.taxRates"],

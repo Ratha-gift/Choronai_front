@@ -66,6 +66,7 @@ function formFrom(product?: Product) {
   return {
     type: (product?.type ?? "standard") as ProductType,
     sku: product?.sku ?? "",
+    pluCode: product?.pluCode ?? "",
     name: product?.name ?? "",
     brand: product?.brand ?? "",
     category: product?.category ?? "",
@@ -275,6 +276,30 @@ export function ProductFormPage({ productId }: { productId?: string }) {
         ]),
         "error",
       );
+    const pluCode = form.pluCode.trim();
+    if (pluCode && !/^\d{1,10}$/.test(pluCode))
+      return notify(
+        l([
+          "The PLU must be digits only (up to 10)",
+          "PLU ត្រូវជាលេខតែប៉ុណ្ណោះ (មិនលើស 10 ខ្ទង់)",
+        ]),
+        "error",
+      );
+    if (
+      pluCode &&
+      products.some(
+        (product) =>
+          String(product.pluCode ?? "") === pluCode &&
+          product.id !== existing?.id,
+      )
+    )
+      return notify(
+        l([
+          "This PLU is already used by another product",
+          "PLU នេះត្រូវបានប្រើដោយទំនិញផ្សេងរួចហើយ",
+        ]),
+        "error",
+      );
     if (isCombo && !form.comboItems.length)
       return notify(
         l([
@@ -293,6 +318,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
       {
         type: form.type,
         sku,
+        pluCode: pluCode || null,
         name: form.name.trim(),
         brand: form.brand,
         category: form.category,
@@ -455,6 +481,20 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                   <Icon name="refresh" size={15} />
                 </button>
               </div>
+            </Field>
+            <Field
+              label="PLU"
+              hint={l([
+                "Label scale number, digits only. The printed weight label carries it.",
+                "លេខសម្រាប់ជញ្ជីង Label ជាលេខតែប៉ុណ្ណោះ។ Label ទម្ងន់ដែលបោះពុម្ពមានលេខនេះ។",
+              ])}
+            >
+              <input
+                className="form-control"
+                inputMode="numeric"
+                value={form.pluCode}
+                onChange={(event) => set({ pluCode: event.target.value })}
+              />
             </Field>
             <Field label={l(["Product Name", "ឈ្មោះមុខទំនិញ"])} required>
               <input

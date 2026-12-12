@@ -30,7 +30,7 @@ function cachedOfflinePage(search: string, category: string, page: number, pageS
       const [cachedSearch, cachedCategory, , , cachedWarehouse] = JSON.parse(key) as [string, string, number, number, string];
       if (cachedWarehouse !== warehouseId || (category !== "all" && cachedCategory !== "all" && cachedCategory !== category)) continue;
       for (const product of result.products) {
-        if ((category === "all" || product.category === category) && `${product.sku} ${product.name}`.toLowerCase().includes(search.trim().toLowerCase())) {
+        if ((category === "all" || product.category === category) && `${product.sku} ${product.pluCode ?? ""} ${product.name}`.toLowerCase().includes(search.trim().toLowerCase())) {
           products.set(product.id, product);
         }
       }
@@ -66,6 +66,7 @@ function toProduct(row: ApiProduct, warehouseId: string): Product {
     id: String(row.id),
     name: String(row.name ?? ""),
     sku: String(row.sku ?? ""),
+    pluCode: row.plu_code == null && row.pluCode == null ? null : String(row.plu_code ?? row.pluCode),
     category: String(row.category ?? "Other"),
     price: number(row.price),
     cost: row.cost == null ? undefined : number(row.cost),

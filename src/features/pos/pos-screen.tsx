@@ -33,6 +33,11 @@ import {
 import { getSetting, useSettings } from "@/features/settings/store";
 import { LOGO_KEY, NO_LOGO } from "@/features/settings/change-logo";
 import { categoryLabel, categoriesOf } from "@/features/products/labels";
+import {
+  normalizePlu,
+  parseWeightBarcode,
+  type ScaleRule,
+} from "@/features/scale/barcode";
 import { useLanguage } from "@/i18n";
 import {
   displayCurrency,
@@ -164,6 +169,15 @@ function PosScreen() {
     setPinRequest({ reason, run });
   };
   const [system] = useSettings("system");
+  // Settings → Scale: how the scale's weight labels are read at the till.
+  const [scale] = useSettings("scale");
+  const scaleRule: ScaleRule = {
+    enabled: scale.scaleEnabled === "enable",
+    prefix: String(scale.barcodePrefix ?? ""),
+    pluDigits: Number(scale.pluDigits) || 6,
+    weightDigits: Number(scale.weightDigits) || 5,
+    weightDecimals: Number(scale.weightDecimals) || 3,
+  };
   const [logo] = useStored(LOGO_KEY, NO_LOGO);
   const { products } = useProducts();
   const customers = useCollection("customers");
@@ -949,21 +963,46 @@ function PosScreen() {
               autoFocus
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && matches[0]) {
+                if (event.key !== "Enter") return;
+                const term = search.trim();
+                // An exact code match is a barcode scan: add it straight
+                // away. A name/partial search opens the product popup.
+                const scanned = matches.find(
+                  (product) =>
+                    String(product.sku).trim().toLowerCase() ===
+                    term.toLowerCase(),
+                );
+                if (scanned) {
                   event.preventDefault();
-                  // An exact code match is a barcode scan: add it straight
-                  // away. A name/partial search opens the product popup.
-                  const scanned = matches.find(
-                    (product) =>
-                      String(product.sku).trim().toLowerCase() ===
-                      search.trim().toLowerCase(),
+                  addToCart(scanned);
+                  return;
+                }
+                // A weight label from the scale: prefix + PLU + weight. The
+                // server cannot match that number to a product by itself.
+                const weighed = parseWeightBarcode(term, scaleRule);
+                if (weighed) {
+                  event.preventDefault();
+                  const target = [...products, ...matches].find(
+                    (product) => normalizePlu(product.pluCode) === weighed.plu,
                   );
-                  if (scanned) {
-                    addToCart(scanned);
-                  } else {
-                    setSelectedProduct(matches[0]);
+                  if (!target) {
+                    notify(
+                      l([
+                        `No product has PLU ${weighed.plu}. Fill in its PLU in the product form.`,
+                        `គ្មានទំនិញមាន PLU ${weighed.plu} ទេ។ សូមបំពេញ PLU ក្នុងទម្រង់ទំនិញ។`,
+                      ]),
+                      "error",
+                    );
                     setSearch("");
+                    return;
                   }
+                  if (addLine(target, weighed.weight)) setSearch("");
+                  return;
+                }
+                if (matches[0]) {
+                  event.preventDefault();
+                  setSelectedProduct(matches[0]);
+                  setSearch("");
                 }
               }}
             />

@@ -592,6 +592,35 @@ export const POS_SECTIONS: SettingSection[] = [
   },
 ];
 
+// Settings → Scale. The barcode rule is read by the POS (weight labels) and
+// by the scale bridge; keys are camelCase like the other settings stores.
+export const SCALE_SECTIONS: SettingSection[] = [
+  {
+    id: "barcode",
+    legend: ["Weight label barcode", "បារកូដ Label ទម្ងន់"],
+    note: [
+      "The label the scale prints carries the PLU and the weight: prefix + PLU + weight (+ EAN-13 check digit). The POS reads this same rule, finds the product by PLU and uses the weight as the quantity.",
+      "Label ដែលជញ្ជីងបោះពុម្ពមាន PLU និងទម្ងន់៖ បុព្វបទ + PLU + ទម្ងន់ (+ ខ្ទង់ត្រួត EAN-13)។ POS អានវិធានដូចគ្នា រកទំនិញតាម PLU ហើយយកទម្ងន់ជាបរិមាណ។",
+    ],
+    fields: [
+      toggle("scaleEnabled", "Scale labels", "Label ជញ្ជីង", "disable"),
+      f("barcodePrefix", "Barcode prefix", "បុព្វបទបារកូដ", "22"),
+      f("pluDigits", "PLU digits", "ខ្ទង់ PLU", "6", {
+        type: "select",
+        options: opts("4", "5", "6"),
+      }),
+      f("weightDigits", "Weight digits", "ខ្ទង់ទម្ងន់", "5", {
+        type: "select",
+        options: opts("4", "5", "6"),
+      }),
+      f("weightDecimals", "Weight decimals", "ខ្ទង់ទសភាគទម្ងន់", "3", {
+        type: "select",
+        options: opts("2", "3"),
+      }),
+    ],
+  },
+];
+
 export const defaultsOf = (sections: SettingSection[]) =>
   Object.fromEntries(
     sections.flatMap((section) =>

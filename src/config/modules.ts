@@ -133,6 +133,7 @@ export const groups: NavGroup[] = [
     items: [
       m("settings/system", "System Settings", "ការកំណត់ប្រព័ន្ធ", "cog"),
       m("settings/pos", "POS Settings", "ការកំណត់ POS", "grid"),
+      m("settings/scale", "Scale / Labels", "ជញ្ជីង / Label", "barcode"),
       m("settings/logo", "Change Logo", "ប្ដូរឡូហ្គោ", "upload"),
       m("settings/mobile", "Mobile App", "កម្មវិធីទូរស័ព្ទ", "image"),
       m("settings/branches", "Branches", "សាខា", "chart"),
