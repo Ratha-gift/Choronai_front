@@ -125,8 +125,10 @@ export function PaymentModal({
   const balance =
     paying > due && paying - due < rate / 100 ? 0 : paying - due;
   // A cash sale can only be finalised once the money covers the total (exact
-  // or more). "Not Paid" (credit) is a deliberate choice and stays allowed.
-  const canSubmit = notPaid || (paying > 0 && balance >= 0);
+  // or more). "Not Paid" (credit) is a deliberate choice and stays allowed,
+  // and a 100% discount leaves nothing to pay.
+  const settled = due <= 0;
+  const canSubmit = notPaid || settled || (paying > 0 && balance >= 0);
   // Quick Cash and Clear work on the last payment row.
   const last = rows.length - 1;
   const change = (index: number, patch: Partial<PayRow>) =>
@@ -159,19 +161,21 @@ export function PaymentModal({
       title={l(["Finalize Sale", "បញ្ចប់ការលក់"])}
       onSubmit={() => {
         if (!canSubmit) return;
-        const parts = notPaid ? [] : splitPayment(rows, rate, due);
+        const parts = notPaid || settled ? [] : splitPayment(rows, rate, due);
         onSubmit({
           date,
           branch: defaultBranch,
           method: notPaid
             ? NOT_PAID
-            : parts.length > 1
-              ? "Mixed"
-              : (parts[0]?.method ?? rows[0].method),
+            : settled
+              ? "Cash"
+              : parts.length > 1
+                ? "Mixed"
+                : (parts[0]?.method ?? rows[0].method),
           parts,
-          round,
-          paidRiel: Math.round(Math.min(paying, due)),
-          tendered: paying,
+          round: settled ? false : round,
+          paidRiel: settled ? 0 : Math.round(Math.min(paying, due)),
+          tendered: settled ? 0 : paying,
           saleNote,
           staffNote,
         });

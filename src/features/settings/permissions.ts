@@ -2,6 +2,7 @@
 import { useCollection } from "@/data/collections";
 import { useSession } from "@/lib/auth";
 import { useStored } from "@/lib/store";
+import { sellingBranchIds } from "./branch-tree";
 
 /** Ticked permissions per user group id, e.g. { "user-group-2": { "products.view": true } }. */
 export type GroupPermissionMap = Record<string, Record<string, boolean>>;
@@ -201,35 +202,56 @@ export function usePermissions() {
   const canOpen = (pageId: string) => {
     // Server Status is for the owner only, whatever a group has ticked.
     if (/^server-status/.test(pageId)) return isOwner;
+    // Level 2 catalog managers open Organization with catalog.assign alone.
+    if (/^settings\/organization/.test(pageId))
+      return can("settings.view") || can("catalog.assign");
     const key = pagePermission(pageId);
     return !key || can(key);
   };
-  // Without "See all branches", the user works inside their own branch, or
-  // the first branch their group may use (Group Permissions → Branch Access).
+  // Without "See all branches", a group's branch ticks (expanded through the
+  // company tree: a ticked unit/area grants every shop below it) or the
+  // user's own branch (also expanded) limit the shops and warehouses.
   const ownBranch = String(me?.branch ?? "");
-  const groupBranch = Object.entries(ticked)
+  const groupTicks = Object.entries(ticked)
     .filter(
       ([key, on]) =>
         on && key.startsWith("branches.") && key !== "branches.all",
     )
-    .map(([key]) =>
-      String(
-        branches.find((row) => String(row.id) === key.slice("branches.".length))
-          ?.name ?? "",
-      ),
-    )
-    .find(Boolean);
-  const branch =
-    can("branches.all") || !(ownBranch || groupBranch)
-      ? null
-      : ownBranch || (groupBranch as string);
-  const warehouse = branch
-    ? String(
-        branches.find((row) => String(row.name) === branch)?.warehouse ?? "",
-      ) || null
+    .map(([key]) => key.slice("branches.".length));
+  let branchRows: typeof branches | null = null;
+  if (!can("branches.all")) {
+    if (groupTicks.length) {
+      const ids = sellingBranchIds(groupTicks, branches);
+      branchRows = branches.filter((row) => ids.includes(String(row.id)));
+    } else if (ownBranch) {
+      const own = branches.find(
+        (row) =>
+          String(row.name ?? "").toLowerCase() === ownBranch.toLowerCase(),
+      );
+      const ids = own ? sellingBranchIds([String(own.id)], branches) : [];
+      branchRows = branches.filter((row) => ids.includes(String(row.id)));
+    }
+  }
+  const branchNames = branchRows
+    ? branchRows.map((row) => String(row.name ?? "")).filter(Boolean)
     : null;
+  const warehouseNames = branchRows
+    ? branchRows.map((row) => String(row.warehouse ?? "")).filter(Boolean)
+    : null;
+  // Single-value aliases kept for callers that only have one branch/warehouse.
+  const branch = branchNames === null ? null : (branchNames[0] ?? "");
+  const warehouse = warehouseNames === null ? null : (warehouseNames[0] ?? "");
   const may = (pageId: string, action: Action) => allows(can, pageId, action);
-  return { can, canOpen, may, isOwner, branch, warehouse };
+  return {
+    can,
+    canOpen,
+    may,
+    isOwner,
+    branch,
+    warehouse,
+    branchNames,
+    warehouseNames,
+  };
 }
 
 const ALL_SCOPES =
@@ -237,14 +259,16 @@ const ALL_SCOPES =
 
 /** "Report (All Warehouses)" reads "Report (Riverside)" for branch-limited users. */
 export function useBranchTitle() {
-  const { branch } = usePermissions();
+  const { branchNames } = usePermissions();
   return (title: string) => {
-    if (!branch) return title;
+    if (branchNames === null) return title;
+    if (!branchNames.length) return title;
+    const label = branchNames.join(", ");
     let first = true;
     return title.replace(ALL_SCOPES, () => {
       if (!first) return "";
       first = false;
-      return ` (${branch})`;
+      return ` (${label})`;
     });
   };
 }

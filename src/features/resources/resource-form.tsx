@@ -1,7 +1,8 @@
 "use client";
 import { RecordHistory } from "@/components/layout/audit-log";
-import { useState } from "react";
-import { uploadImage } from "@/lib/upload";
+import { useEffect, useRef, useState } from "react";
+import { prepareImage } from "@/lib/image";
+import { uploadImage, uploadOrKeep } from "@/lib/upload";
 import { notify } from "@/lib/toast";
 import { Field, FormGrid, PasswordInput } from "@/components/ui/fields";
 import { Modal } from "@/components/ui/modal";
@@ -47,7 +48,11 @@ function FieldSelect({
                     value,
                     {
                       value,
-                      label: label === value ? value : `${label} — ${value}`,
+                      label: field.collection!.plainLabel
+                        ? label
+                        : label === value
+                          ? value
+                          : `${label} — ${value}`,
                       text: `${label} ${value}`,
                     } satisfies SelectOption,
                   ]
@@ -164,7 +169,15 @@ function FieldImage({
 }) {
   const { l } = useLanguage();
   const [busy, setBusy] = useState(false);
-  const src = String(value ?? "");
+  const [preview, setPreview] = useState("");
+  const previewRef = useRef("");
+  useEffect(
+    () => () => {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    },
+    [],
+  );
+  const src = preview || String(value ?? "");
   return (
     <div className="field-image">
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -178,29 +191,56 @@ function FieldImage({
         onChange={async (event) => {
           const file = event.target.files?.[0];
           if (!file) return;
+          event.target.value = "";
           setBusy(true);
           try {
-            onChange(
-              await uploadImage(
-                file,
-                field.imageFolder ?? "business-images",
-              ),
-            );
+            const folder = field.imageFolder ?? "business-images";
+            if (folder === "products") {
+              const blob = await prepareImage(file);
+              const local = URL.createObjectURL(blob);
+              previewRef.current = local;
+              setPreview(local);
+              try {
+                const { url, uploaded } = await uploadOrKeep(blob, folder);
+                if (!uploaded)
+                  notify(
+                    l([
+                      "Could not upload to the server; the image is kept on this computer for now.",
+                      "មិនអាចផ្ទុករូបភាពទៅម៉ាស៊ីនមេបានទេ រូបភាពរក្សាទុកក្នុងកុំព្យូទ័រនេះសិន។",
+                    ]),
+                    "error",
+                  );
+                onChange(url);
+              } finally {
+                URL.revokeObjectURL(local);
+                previewRef.current = "";
+                setPreview("");
+              }
+            } else {
+              onChange(await uploadImage(file, folder));
+            }
           } catch (error) {
             notify(
-              error instanceof Error ? error.message : String(error),
+              error instanceof Error && error.message !== "Not an image"
+                ? error.message
+                : l(["That file is not an image", "ឯកសារនោះមិនមែនជារូបភាពទេ"]),
               "error",
             );
           } finally {
             setBusy(false);
-            event.target.value = "";
           }
         }}
       />
+      {busy && (
+        <span className="form-field-static">
+          {l(["Uploading image…", "កំពុងបញ្ចូលរូបភាព…"])}
+        </span>
+      )}
       {src && (
         <button
           type="button"
           className="btn btn-default"
+          disabled={busy}
           onClick={() => onChange("")}
         >
           {l(["Remove", "ដកចេញ"])}
@@ -215,11 +255,13 @@ export function FieldControl({
   field,
   value,
   values = {},
+  record,
   onChange,
 }: {
   field: FieldDef;
   value: string | number;
   values?: Values;
+  record?: Row;
   onChange: (value: string | number) => void;
 }) {
   const { l } = useLanguage();
@@ -229,13 +271,29 @@ export function FieldControl({
     className: "form-control",
   };
   const label = l(field.label);
+  const readOnly =
+    typeof field.readOnly === "function"
+      ? field.readOnly(values, record)
+      : Boolean(field.readOnly);
+  const shown = field.display ? field.display(values, record) : value;
+  const badge =
+    typeof field.badge === "function" ? field.badge(values, record) : field.badge;
+  const badgeText = badge ? l(badge) : "";
+  const hint =
+    typeof field.hint === "function" ? field.hint(values, record) : field.hint;
   return (
     <Field
       label={field.type === "money" ? `${label} (${currencySymbol()})` : label}
       required={field.required}
       full={field.full}
+      hint={hint ? l(hint) : undefined}
     >
-      {field.type === "select" ? (
+      {readOnly ? (
+        <div className="form-field-static" aria-readonly="true">
+          <span>{shown === undefined || shown === null || shown === "" ? "—" : shown}</span>
+          {badgeText && <span className="label label-info">{badgeText}</span>}
+        </div>
+      ) : field.type === "select" ? (
         <FieldSelect
           field={field}
           value={value}
@@ -294,6 +352,7 @@ export function ResourceForm({
   onSave,
   submitLabel,
   recordId,
+  record,
 }: {
   open: boolean;
   title: string;
@@ -305,10 +364,15 @@ export function ResourceForm({
   submitLabel: string;
   /** When editing: shows the record's change log under the form. */
   recordId?: string;
+  /** When editing: the record, for fields whose visibility depends on it. */
+  record?: Row;
 }) {
   const { t } = useLanguage();
   const [values, setValues] = useState(initial);
   const [saving, setSaving] = useState(false);
+  const visibleFields = fields.filter(
+    (field) => !field.showIf || field.showIf(values, record),
+  );
   const submit = async () => {
     if (saving) return;
     setSaving(true);
@@ -333,12 +397,13 @@ export function ResourceForm({
       }
     >
       <FormGrid columns={columns}>
-        {fields.map((field) => (
+        {visibleFields.map((field) => (
           <FieldControl
             key={field.key}
             field={field}
             value={values[field.key]}
             values={values}
+            record={record}
             onChange={(value) =>
               setValues((old) => ({ ...old, [field.key]: value }))
             }

@@ -24,6 +24,10 @@ import {
 import type { Product } from "../types";
 import { useWarehouseStock } from "../warehouse-stock";
 import { usePermissions } from "@/features/settings/permissions";
+import {
+  allowedProductIdsForWarehouse,
+  effectivePriceGroup,
+} from "@/features/settings/branch-tree";
 
 export function ProductsView() {
   const { l, t, language } = useLanguage();
@@ -32,15 +36,33 @@ export function ProductsView() {
   const unit = (product: Product) => productUnit(product);
   // "" = All Warehouses; otherwise the quantity column shows that warehouse.
   const [picked, setWarehouse] = useState("");
-  // Users without "See all branches" only see their branch's warehouse.
-  const { warehouse: own, can } = usePermissions();
-  const warehouse = own ?? picked;
+  // Users without "See all branches" only see warehouses in their scope.
+  const { warehouseNames, can } = usePermissions();
   const warehouses = useCollection("warehouses").rows;
-  const inWarehouse = useWarehouseStock(warehouse);
-  // The warehouse's price group overrides the product price, like the POS.
-  const priceGroup = String(
-    warehouses.find((row) => String(row.name) === warehouse)?.priceGroup ?? "",
+  const branches = useCollection("branches").rows;
+  const areaCatalogs = useCollection("areaCatalogs").rows;
+  const allowedWarehouses =
+    warehouseNames === null
+      ? warehouses
+      : warehouses.filter((row) => warehouseNames.includes(String(row.name)));
+  const lockedWarehouse =
+    warehouseNames !== null && allowedWarehouses.length === 1
+      ? String(allowedWarehouses[0].name)
+      : null;
+  const warehouse = lockedWarehouse ?? picked;
+  const inWarehouse = useWarehouseStock(
+    warehouse || (warehouseNames !== null ? warehouseNames : null),
   );
+  const warehouseRow = warehouses.find((row) => String(row.name) === warehouse);
+  // Effective price group: the Area catalog first, then the warehouse value.
+  const priceGroup = effectivePriceGroup(warehouseRow, branches, areaCatalogs);
+  // A shop warehouse only shows the products its Area catalog allows.
+  const allowedIds = warehouse
+    ? allowedProductIdsForWarehouse(warehouseRow, branches, areaCatalogs)
+    : null;
+  const visibleProducts = allowedIds
+    ? products.filter((product) => allowedIds.includes(String(product.id)))
+    : products;
   const sellingPrice = (product: Product) =>
     (product.prices ?? []).find((row) => row.group === priceGroup)?.price ||
     product.price;
@@ -143,7 +165,7 @@ export function ProductsView() {
                       ? moneyHeader("Price")
                       : name,
                 ),
-                ...products.map((product) => [
+                ...visibleProducts.map((product) => [
                   product.name,
                   product.sku,
                   product.category,
@@ -174,10 +196,10 @@ export function ProductsView() {
     >
       <DataTable
         columns={columns}
-        rows={products}
+        rows={visibleProducts}
         initialSort={{ key: "name" }}
         toolbar={
-          !own && (
+          !lockedWarehouse && (
             <div className="warehouse-picker">
               <Select
                 ariaLabel={t.warehouse}
@@ -185,7 +207,7 @@ export function ProductsView() {
                 value={warehouse}
                 options={[
                   { value: "", label: l(["All Warehouses", "គ្រប់ឃ្លាំង"]) },
-                  ...warehouses.map((row) => ({
+                  ...allowedWarehouses.map((row) => ({
                     value: String(row.name),
                     label: String(row.name),
                   })),

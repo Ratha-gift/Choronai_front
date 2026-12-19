@@ -5,6 +5,7 @@ import { useCollection } from "@/data/collections";
 import { useLanguage, type Label } from "@/i18n";
 import { useStored } from "@/lib/store";
 import { notify } from "@/lib/toast";
+import { depthOf, treeOrder } from "./branch-tree";
 import {
   DEFAULT_PERMISSIONS,
   PERMISSIONS_KEY,
@@ -69,6 +70,20 @@ const MODULES: {
   },
   { id: "suppliers", label: ["Suppliers", "អ្នកផ្គត់ផ្គង់"], misc: [] },
   { id: "users", label: ["Users", "អ្នកប្រើប្រាស់"], misc: [] },
+  {
+    id: "catalog",
+    label: ["Catalog Assignment", "ចែកចាយទំនិញតាមតំបន់"],
+    crud: false,
+    misc: [
+      [
+        "assign",
+        [
+          "Assign products, categories & prices to areas",
+          "ចែកចាយទំនិញ ប្រភេទទំនិញ និងតម្លៃទៅតំបន់",
+        ],
+      ],
+    ],
+  },
   {
     id: "settings",
     label: ["Settings", "ការកំណត់"],
@@ -266,15 +281,26 @@ export function GroupPermissions({ groupId }: { groupId?: string }) {
                       </label>
                     ))}
                     {module.id === "branches" &&
-                      branches.map((row) => (
-                        <label key={String(row.id)}>
-                          {box(`branches.${String(row.id)}`)}
-                          {l([
-                            String(row.name ?? ""),
-                            String(row.name_km ?? row.nameKm ?? row.name ?? ""),
-                          ])}
-                        </label>
-                      ))}
+                      treeOrder(branches).map((row) => {
+                        const byId = new Map(
+                          branches.map((item) => [String(item.id), item]),
+                        );
+                        const depth = depthOf(row, byId);
+                        return (
+                          <label
+                            key={String(row.id)}
+                            style={{ marginLeft: `${depth * 18}px` }}
+                          >
+                            {box(`branches.${String(row.id)}`)}
+                            {l([
+                              String(row.name ?? ""),
+                              String(
+                                row.name_km ?? row.nameKm ?? row.name ?? "",
+                              ),
+                            ])}
+                          </label>
+                        );
+                      })}
                   </div>
                 </td>
               </tr>

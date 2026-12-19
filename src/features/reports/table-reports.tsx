@@ -33,6 +33,7 @@ import {
 } from "@/features/transactions/reasons";
 import { useReportData } from "./use-report-data";
 import { appliedStock } from "@/features/transactions/kinds";
+import { inScope } from "@/features/settings/branch-tree";
 
 const DAY = 86_400_000;
 
@@ -387,9 +388,9 @@ export function CategoriesReport() {
         code: category,
         name: categoryLabel(category, language),
         receivedQty: total((move) => move.receivedQty),
-        soldQty: total((move) => move.soldQty),
+        // Returns take their quantity, money and cost back out of the totals.
+        soldQty: total((move) => move.soldQty - move.saleReturnQty),
         receivedAmount: total((move) => move.receivedAmount),
-        // Returns take their money (and their cost) back out of the totals.
         soldAmount: total((move) => move.soldAmount - move.returnedAmount),
         profit: total(
           (move) =>
@@ -426,16 +427,28 @@ export function CategoriesReport() {
  */
 export function ProductsReport() {
   const { l, language } = useLanguage();
-  const { warehouse: ownWarehouse } = usePermissions();
+  const { warehouseNames } = usePermissions();
   const { movements, sales, saleReturns } = useReportData();
   const warehouses = useCollection("warehouses").rows;
+  const allowedWarehouses =
+    warehouseNames === null
+      ? warehouses
+      : warehouses.filter((row) => warehouseNames.includes(String(row.name)));
   const [warehouse, setWarehouse] = useState("");
   const [type, setType] = useState("");
-  const inWarehouse = useWarehouseStock(warehouse);
+  const lockedWarehouse =
+    warehouseNames !== null && allowedWarehouses.length === 1
+      ? String(allowedWarehouses[0].name)
+      : "";
+  const picked = lockedWarehouse || warehouse;
+  const inWarehouse = useWarehouseStock(
+    picked ? picked : warehouseNames !== null ? warehouseNames : "",
+  );
 
   const sold = new Map<string, { qty: number; amount: number }>();
   const add = (row: Transaction, sign: number) => {
-    if (warehouse && row.warehouse !== warehouse) return;
+    if (picked && row.warehouse !== picked) return;
+    if (!picked && !inScope(warehouseNames, row.warehouse)) return;
     for (const line of row.items) {
       const entry = sold.get(line.productId) ?? { qty: 0, amount: 0 };
       entry.qty += sign * line.quantity;
@@ -470,7 +483,7 @@ export function ProductsReport() {
   return (
     <ReportTable
       icon="barcode"
-      file={warehouse ? `products-report-${warehouse}` : "products-report"}
+      file={picked ? `products-report-${picked}` : "products-report"}
       title={["Products Report", "របាយការណ៍មុខទំនិញ"]}
       intro={[
         "Please customize the report below. You can download it as CSV or print it.",
@@ -479,7 +492,7 @@ export function ProductsReport() {
       rows={rows}
       toolbar={
         <>
-          {!ownWarehouse && (
+          {!lockedWarehouse && (
             <NativeSelect
               className="form-control report-toolbar-select"
               value={warehouse}
@@ -487,7 +500,7 @@ export function ProductsReport() {
               aria-label={l(["Warehouse", "ឃ្លាំង"])}
             >
               <option value="">{l(["All warehouse", "គ្រប់ឃ្លាំង"])}</option>
-              {warehouses.map((row) => (
+              {allowedWarehouses.map((row) => (
                 <option key={row.id} value={String(row.name)}>
                   {String(row.name)}
                 </option>
@@ -677,7 +690,7 @@ export function WasteReport() {
   const { adjustments, products } = useReportData();
   const reasonColumn = useReasonColumn();
   const costOf = new Map(products.map((p) => [p.id, productCost(p)]));
-  const { branch } = usePermissions();
+  const { branchNames } = usePermissions();
   // Stock Issues with no To Branch: the goods were thrown away. Pending ones
   // are listed too (useReportData only has those that moved stock).
   const thrown = useCollection<Transaction>("stockIssues")
@@ -685,7 +698,7 @@ export function WasteReport() {
       (record) =>
         !record.toBranch &&
         record.status !== "rejected" &&
-        (!branch || record.branch === branch),
+        inScope(branchNames, record.branch),
     )
     .flatMap((record) =>
       record.items.map((line, i) => {

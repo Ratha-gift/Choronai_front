@@ -59,6 +59,7 @@ export function SettingsPage({
             "Could not save the PIN. Check your connection and try again.",
             "មិនអាចរក្សាទុក PIN បានទេ។ សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
           ]),
+          "error",
         );
         setBusy(false);
         return;
@@ -102,6 +103,7 @@ export function SettingsPage({
           "Could not remove the PIN. Check your connection and try again.",
           "មិនអាចលុប PIN បានទេ។ សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
         ]),
+        "error",
       );
       return;
     }

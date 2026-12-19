@@ -15,6 +15,7 @@ import { usePermissions } from "@/features/settings/permissions";
 import { canReceiveTransfer } from "@/features/transactions/kinds";
 import { useLanguage, type Label } from "@/i18n";
 import { formatDate, formatMoney, formatNumber, toNumber } from "@/lib/format";
+import { inScope } from "@/features/settings/branch-tree";
 
 type Item = { id: string; text: string; note: string; href: string };
 type Group = {
@@ -37,13 +38,13 @@ const SHOWN = 8;
  */
 export function NotificationsPage() {
   const { l } = useLanguage();
-  const { can, canOpen, branch } = usePermissions();
+  const { can, canOpen, branchNames } = usePermissions();
   const { products, sales, adjustments } = useReportData();
   const expiry = useExpiryRows();
   const issues = useCollection<Transaction>("stockIssues").rows;
   const registers = useCollection("registers").rows;
   const mine = (row: object) =>
-    !branch || (row as { branch?: unknown }).branch === branch;
+    inScope(branchNames, (row as { branch?: unknown }).branch);
 
   const groups: Group[] = [];
   if (canOpen("reports/quantity-alerts"))
@@ -116,7 +117,7 @@ export function NotificationsPage() {
           (row) =>
             (canReceiveTransfer(row) ||
               (!!row.toBranch && row.status === "pending")) &&
-            (!branch || row.toBranch === branch),
+            inScope(branchNames, row.toBranch),
         )
         .map((row) => ({
           id: row.id,

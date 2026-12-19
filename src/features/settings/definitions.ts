@@ -1,5 +1,7 @@
+import { isSellingBranch } from "./branch-tree";
 import type { Label } from "@/i18n";
 import type { CollectionName } from "@/data/collections";
+import type { Row } from "@/data/types";
 
 export type SettingField = {
   key: string;
@@ -7,7 +9,11 @@ export type SettingField = {
   type?: "text" | "number" | "select" | "password" | "email" | "money";
   /** Static options [value, label]; or `collection` to list records. */
   options?: [string, Label][];
-  collection?: { name: CollectionName; field: string };
+  collection?: {
+    name: CollectionName;
+    field: string;
+    filter?: (row: Row) => boolean;
+  };
   default: string | number;
   required?: boolean;
 };
@@ -122,7 +128,11 @@ export const SYSTEM_SECTIONS: SettingSection[] = [
       ),
       f("defaultBranch", "Default Branch", "សាខាលំនាំដើម", "Central", {
         type: "select",
-        collection: { name: "branches", field: "name" },
+        collection: {
+          name: "branches",
+          field: "name",
+          filter: (row) => isSellingBranch(row),
+        },
       }),
       f(
         "defaultPaymentTerm",
@@ -453,7 +463,11 @@ export const POS_SECTIONS: SettingSection[] = [
       }),
       f("defaultBranch", "Default Branch", "សាខាលំនាំដើម", "Central", {
         type: "select",
-        collection: { name: "branches", field: "name" },
+        collection: {
+          name: "branches",
+          field: "name",
+          filter: (row) => isSellingBranch(row),
+        },
       }),
       f(
         "defaultCustomer",

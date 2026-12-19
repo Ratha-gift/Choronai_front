@@ -25,8 +25,8 @@ export function ProductRewardsPage() {
           {
             key: "productId",
             label: ["Reward product", "ផលិតផលរង្វាន់"],
-            required: true,
             type: "select",
+            emptyLabel: ["None", "គ្មាន"],
             options: products
               .filter((row) => row.type !== "combo")
               .map((row) => [row.id, [row.name, row.name]]),
@@ -169,6 +169,7 @@ export function MemberCardsPage() {
                   "You do not have permission to redeem points.",
                   "អ្នកមិនមានសិទ្ធិប្ដូរពិន្ទុទេ។",
                 ]),
+                "error",
               );
               return;
             }
@@ -184,6 +185,7 @@ export function MemberCardsPage() {
             } catch (error) {
               notify(
                 error instanceof Error ? error.message : "Redemption failed",
+                "error",
               );
             }
           }}

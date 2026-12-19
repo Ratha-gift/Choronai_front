@@ -20,6 +20,7 @@ import { useLanguage, type Label } from "@/i18n";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { lastMonths, monthKey, useReportData } from "./use-report-data";
 import { useCollection } from "@/data/collections";
+import { inScope } from "@/features/settings/branch-tree";
 
 const REPORT_LINKS: {
   href: string;
@@ -187,12 +188,12 @@ export function OverviewChart() {
 export function WarehouseStockChart() {
   const { l } = useLanguage();
   const branchTitle = useBranchTitle();
-  const { branch, warehouse: ownWarehouse } = usePermissions();
+  const { branchNames, warehouseNames } = usePermissions();
   const { products } = useReportData();
   const warehouses = useCollection("warehouses").rows.filter(
     (row) =>
-      (!branch || String(row.branch || "Central") === branch) &&
-      (!ownWarehouse || String(row.name) === ownWarehouse),
+      inScope(branchNames, String(row.branch || "Central")) &&
+      inScope(warehouseNames, row.name),
   );
   const [warehouseId, setWarehouseId] = useState("");
   const selected = warehouses.find((row) => row.id === warehouseId);
@@ -296,7 +297,15 @@ export function CategoryChart() {
       label: categoryLabel(category, language),
       value: movements
         .filter((move) => move.product.category === category)
-        .reduce((sum, move) => sum + move[metric], 0),
+        .reduce((sum, move) => {
+          const value =
+            metric === "soldQty"
+              ? move.soldQty - move.saleReturnQty
+              : metric === "soldAmount"
+                ? move.soldAmount - move.returnedAmount
+                : move[metric];
+          return sum + value;
+        }, 0),
     }),
   );
   const money = metric.endsWith("Amount");

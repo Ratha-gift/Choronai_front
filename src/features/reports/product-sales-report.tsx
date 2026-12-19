@@ -21,6 +21,12 @@ import {
   toNumber,
 } from "@/lib/format";
 import { useReportData } from "./use-report-data";
+import {
+  branchUnitArea,
+  isSellingBranch,
+  type AreaType,
+  type UnitType,
+} from "@/features/settings/branch-tree";
 
 type Line = {
   productId: string;
@@ -40,6 +46,8 @@ type Filters = {
   from: string;
   to: string;
   branch: string;
+  unitType: UnitType | "";
+  areaType: AreaType | "";
   category: string;
   product: string;
   cashier: string;
@@ -49,6 +57,8 @@ const NO_FILTERS: Filters = {
   from: "",
   to: "",
   branch: "",
+  unitType: "",
+  areaType: "",
   category: "",
   product: "",
   cashier: "",
@@ -86,9 +96,27 @@ function unitCost(product: Product | undefined, byId: Map<string, Product>) {
 export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
   const { l, t, language } = useLanguage();
   const branchTitle = useBranchTitle();
-  const { can, branch: ownBranch } = usePermissions();
+  const { can, branchNames } = usePermissions();
   const { sales, saleReturns, products } = useReportData();
-  const branches = useCollection("branches").rows;
+  const allBranches = useCollection("branches").rows;
+  const branches = allBranches.filter(
+    (row) =>
+      isSellingBranch(row) &&
+      (branchNames === null || branchNames.includes(String(row.name ?? ""))),
+  );
+  const lockBranch = branchNames !== null && branches.length <= 1;
+  const branchTypes = useMemo(
+    () =>
+      new Map(
+        allBranches
+          .filter(isSellingBranch)
+          .map((row) => [
+            String(row.name ?? ""),
+            branchUnitArea(row, allBranches),
+          ]),
+      ),
+    [allBranches],
+  );
   const showCost = can("products.cost");
   const [formOpen, setFormOpen] = useState(false);
   const [draft, setDraft] = useState<Filters>(NO_FILTERS);
@@ -102,15 +130,34 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
   const cashiers = [...new Set(sales.map((sale) => sale.createdBy))]
     .filter(Boolean)
     .sort();
+  const draftBranches = branches.filter((row) => {
+    const meta = branchTypes.get(String(row.name ?? "")) ?? {
+      unitType: "",
+      areaType: "",
+    };
+    return (
+      (!draft.unitType || meta.unitType === draft.unitType) &&
+      (!draft.areaType || meta.areaType === draft.areaType)
+    );
+  });
 
   const groups = useMemo(() => {
     const term = filters.product.trim().toLowerCase();
+    const matchesBranch = (branch: unknown) => {
+      if (!filters.unitType && !filters.areaType) return true;
+      const meta = branchTypes.get(String(branch ?? ""));
+      if (!meta) return false;
+      if (filters.unitType && meta.unitType !== filters.unitType) return false;
+      if (filters.areaType && meta.areaType !== filters.areaType) return false;
+      return true;
+    };
     const lines = new Map<string, Line>();
     for (const sale of sales) {
       const day = String(sale.date).slice(0, 10);
       if (filters.from && day < filters.from) continue;
       if (filters.to && day > filters.to) continue;
       if (filters.branch && sale.branch !== filters.branch) continue;
+      if (!matchesBranch(sale.branch)) continue;
       if (filters.cashier && sale.createdBy !== filters.cashier) continue;
       for (const item of sale.items) {
         const product = byId.get(item.productId);
@@ -153,6 +200,7 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
       if (filters.from && day < filters.from) continue;
       if (filters.to && day > filters.to) continue;
       if (filters.branch && row.branch !== filters.branch) continue;
+      if (!matchesBranch(row.branch)) continue;
       if (filters.cashier && row.createdBy !== filters.cashier) continue;
       for (const item of row.items) {
         const line = lines.get(item.productId);
@@ -189,7 +237,7 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
         category,
         rows: rows.sort((a, b) => a.code.localeCompare(b.code)),
       }));
-  }, [sales, saleReturns, byId, type, filters]);
+  }, [sales, saleReturns, byId, type, filters, branchTypes]);
 
   const sum = (rows: Line[], pick: (line: Line) => number) =>
     rows.reduce((total, line) => total + pick(line), 0);
@@ -378,7 +426,7 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
               }
             />
           </label>
-          {!ownBranch && (
+          {!lockBranch && (
             <label>
               {l(["Branch", "សាខា"])}
               <NativeSelect
@@ -389,13 +437,55 @@ export function ProductSalesReport({ type }: { type?: "simple" | "combo" }) {
                 }
               >
                 <option value="">{l(["All branches", "គ្រប់សាខា"])}</option>
-                {branches.map((row) => (
+                {draftBranches.map((row) => (
                   <option key={row.id} value={String(row.name)}>
                     {String(row.name)}
                   </option>
                 ))}
               </NativeSelect>
             </label>
+          )}
+          {!lockBranch && (
+            <>
+              <label>
+                {l(["Toub / Shop", "តូប / ហាង"])}
+                <NativeSelect
+                  className="form-control"
+                  value={draft.unitType}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      unitType: event.target.value as Filters["unitType"],
+                      branch: "",
+                    })
+                  }
+                >
+                  <option value="">{l(["All", "ទាំងអស់"])}</option>
+                  <option value="toub">{l(["Toub", "តូប"])}</option>
+                  <option value="shop">{l(["Shop", "ហាង"])}</option>
+                </NativeSelect>
+              </label>
+              <label>
+                {l(["Province / Phnom Penh", "ខេត្ត / ភ្នំពេញ"])}
+                <NativeSelect
+                  className="form-control"
+                  value={draft.areaType}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      areaType: event.target.value as Filters["areaType"],
+                      branch: "",
+                    })
+                  }
+                >
+                  <option value="">{l(["All", "ទាំងអស់"])}</option>
+                  <option value="province">{l(["Province", "ខេត្ត"])}</option>
+                  <option value="phnom_penh">
+                    {l(["Phnom Penh", "ភ្នំពេញ"])}
+                  </option>
+                </NativeSelect>
+              </label>
+            </>
           )}
           <label>
             {l(["Category", "ប្រភេទ"])}

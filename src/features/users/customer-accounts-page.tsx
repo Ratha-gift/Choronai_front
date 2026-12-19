@@ -85,6 +85,7 @@ export function CustomerAccountsPage() {
           "Set a password before enabling the account.",
           "សូមកំណត់ពាក្យសម្ងាត់មុននឹងបើកគណនី។",
         ]),
+        "error",
       );
       return;
     }

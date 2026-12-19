@@ -324,6 +324,7 @@ export const SEED = {
     { name: "Default" },
     { name: "Wholesale" },
   ]),
+  areaCatalogs: rows("area-catalog", [] as Record<string, unknown>[]),
   paymentTerms: rows("payment-term", [
     {
       description: "Cash Only",

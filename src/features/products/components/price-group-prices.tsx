@@ -1,6 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
 import { NumberInput } from "@/components/ui/fields";
+import { useCollection } from "@/data/collections";
+import { isAreaPriceGroup } from "@/features/settings/branch-tree";
 import { usePermissions } from "@/features/settings/permissions";
 import { useLanguage } from "@/i18n";
 import {
@@ -47,8 +49,10 @@ export function PriceGroupPrices({
   const { l, t } = useLanguage();
   const { can } = usePermissions();
   const { products } = useProducts();
+  const { rows: areaCatalogs } = useCollection("areaCatalogs");
   const canView = can("products.view");
-  const editable = canView && can("products.price");
+  const locked = isAreaPriceGroup(group, areaCatalogs);
+  const editable = canView && can("products.price") && !locked;
   const [search, setSearch] = useState("");
   const [values, setValues] = useState<Record<string, number>>(() =>
     Object.fromEntries(
@@ -78,12 +82,21 @@ export function PriceGroupPrices({
 
   return (
     <>
-      <p className="modal-intro">
-        {l([
-          `Set the price shops using the "${group}" price group sell at. Leave a product empty to use its product price. Sales data stays shared.`,
-          `កំណត់តម្លៃដែលហាងដែលប្រើក្រុមតម្លៃ "${group}" លក់។ ទុកទំនិញទទេ ដើម្បីប្រើតម្លៃលក់ធម្មតារបស់វា។ ទិន្នន័យលក់នៅរួមគ្នាដដែល។`,
-        ])}
-      </p>
+      {locked ? (
+        <p className="alert alert-info">
+          {l([
+            `This price group belongs to an Area catalog. Change its prices in Settings → Organization → Level 2 (Toub/Shop) → choose the Area → Products & Prices.`,
+            `ក្រុមតម្លៃនេះជារបស់កាតាឡុកតំបន់។ សូមកែតម្លៃនៅ Settings → Organization → កម្រិត២ (តូប/ហាង) → ជ្រើសតំបន់ → Products & Prices។`,
+          ])}
+        </p>
+      ) : (
+        <p className="modal-intro">
+          {l([
+            `Set the price shops using the "${group}" price group sell at. Leave a product empty to use its product price. Sales data stays shared.`,
+            `កំណត់តម្លៃដែលហាងដែលប្រើក្រុមតម្លៃ "${group}" លក់។ ទុកទំនិញទទេ ដើម្បីប្រើតម្លៃលក់ធម្មតារបស់វា។ ទិន្នន័យលក់នៅរួមគ្នាដដែល។`,
+          ])}
+        </p>
+      )}
       <div className="form-actions">
         <input
           className="form-control"

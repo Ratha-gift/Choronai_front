@@ -2,6 +2,7 @@
 import { useMemo } from "react";
 import { useCollection } from "@/data/collections";
 import type { Transaction } from "@/data/types";
+import { usesLaravel } from "@/lib/sync";
 import { useSettings } from "@/features/settings/store";
 import {
   appliedStock,
@@ -17,13 +18,16 @@ const round = (value: number) => Math.round(value * 1000) / 1000;
 /**
  * Stock of each product in one warehouse, or null for "All Warehouses".
  *
- * The browser keeps one stock number per product, so the split comes from the
- * documents: every receive, issue, adjustment, sale and return records its
- * warehouse. Stock with no warehouse on record (opening stock typed on the
- * product) belongs to the default warehouse, so the warehouses always add up
- * to the total. The API will return this directly (stock_levels).
+ * With Laravel the server's stock_levels are authoritative and arrive with
+ * each product (stockByLocation); the documents below are the demo browser's
+ * only record. Replaying them in Laravel mode misses stock the server moved
+ * without a matching document (imported opening stock, a transfer posted
+ * before both sides had documents), so the list showed 5 kg where the
+ * product dialog's stock table said 35 kg. The replay stays for demo mode.
  */
-export function useWarehouseStock(warehouse: string) {
+export function useWarehouseStock(
+  warehouse: string | string[] | null | undefined,
+) {
   const { products } = useProducts();
   const [settings] = useSettings("system");
   const sales = useCollection<Transaction>("sales").rows;
@@ -31,10 +35,56 @@ export function useWarehouseStock(warehouse: string) {
   const receives = useCollection<Transaction>("stockReceives").rows;
   const issues = useCollection<Transaction>("stockIssues").rows;
   const adjustments = useCollection<Transaction>("adjustments").rows;
+  const warehouses = useCollection("warehouses").rows;
   const defaultWarehouse = String(settings.defaultWarehouse ?? "");
+  const isList = Array.isArray(warehouse);
+  const warehouseKey = isList
+    ? (warehouse as string[]).join("")
+    : String(warehouse ?? "");
+  const requested = useMemo(
+    () =>
+      isList
+        ? [
+            ...new Set(
+              warehouseKey ? warehouseKey.split("").filter(Boolean) : [],
+            ),
+          ]
+        : warehouseKey
+          ? [warehouseKey]
+          : null,
+    [isList, warehouseKey],
+  );
 
   return useMemo(() => {
-    if (!warehouse) return null;
+    if (requested === null) return null;
+    if (!requested.length) {
+      // A user with no selling branch in scope sees no stock.
+      return new Map(products.map((product) => [product.id, 0]));
+    }
+    if (usesLaravel()) {
+      const warehouseIds = new Set(
+        requested.map((name) =>
+          String(warehouses.find((row) => row.name === name)?.id ?? name),
+        ),
+      );
+      return new Map(
+        products.map((product) => {
+          let total = 0;
+          // Saved balances are keyed by [branch id, warehouse id].
+          for (const [key, quantity] of Object.entries(
+            product.stockByLocation ?? {},
+          )) {
+            try {
+              const [, id] = JSON.parse(key) as [string, string];
+              if (warehouseIds.has(String(id))) total += quantity;
+            } catch {
+              // A key that is not [branch, warehouse] belongs nowhere.
+            }
+          }
+          return [product.id, round(total)];
+        }),
+      );
+    }
     const byId = new Map(products.map((product) => [product.id, product]));
 
     /** Stock change per product from the documents of one warehouse. */
@@ -69,35 +119,40 @@ export function useWarehouseStock(warehouse: string) {
       return moved;
     };
 
-    if (warehouse !== defaultWarehouse) {
-      const moved = movedIn(warehouse);
-      return new Map(
-        products.map((product) => [
-          product.id,
-          round(moved.get(product.id) ?? 0),
-        ]),
-      );
-    }
     // Default warehouse = total minus what is in the other warehouses.
     const others = new Set(
       [...receives, ...issues, ...adjustments, ...saleReturns, ...sales]
         .map((row) => row.warehouse ?? "")
         .filter((name) => name && name !== defaultWarehouse),
     );
-    const elsewhere = new Map<string, number>();
-    for (const name of others)
-      for (const [id, quantity] of movedIn(name))
-        elsewhere.set(id, (elsewhere.get(id) ?? 0) + quantity);
+    const totals = new Map<string, number>();
+    for (const name of requested) {
+      let moved: Map<string, number>;
+      if (name !== defaultWarehouse) {
+        moved = movedIn(name);
+      } else {
+        const elsewhere = new Map<string, number>();
+        for (const other of others)
+          for (const [id, quantity] of movedIn(other))
+            elsewhere.set(id, (elsewhere.get(id) ?? 0) + quantity);
+        moved = new Map(
+          products.map((product: Product) => [
+            product.id,
+            productStock(product) - (elsewhere.get(product.id) ?? 0),
+          ]),
+        );
+      }
+      for (const [id, quantity] of moved)
+        totals.set(id, (totals.get(id) ?? 0) + quantity);
+    }
     return new Map(
-      products.map((product: Product) => [
-        product.id,
-        round(productStock(product) - (elsewhere.get(product.id) ?? 0)),
-      ]),
+      products.map((product) => [product.id, round(totals.get(product.id) ?? 0)]),
     );
   }, [
-    warehouse,
+    requested,
     defaultWarehouse,
     products,
+    warehouses,
     sales,
     saleReturns,
     receives,

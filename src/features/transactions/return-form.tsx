@@ -25,6 +25,7 @@ import { useHydrated } from "@/lib/store";
 import { notify } from "@/lib/toast";
 import { KINDS, lineDelta } from "./kinds";
 import { usePermissions } from "@/features/settings/permissions";
+import { inScope } from "@/features/settings/branch-tree";
 
 const kind = KINDS["sale-return"];
 const round = (value: number) => Math.round(value * 1000) / 1000;
@@ -86,10 +87,10 @@ export function ReturnForm() {
   }, [sales.rows, returns.rows]);
 
   const sale = sales.rows.find((row) => row.reference === form.sale);
-  const { branch } = usePermissions();
+  const { branchNames } = usePermissions();
   const openSales = sales.rows.filter(
     (row) =>
-      (!branch || row.branch === branch) &&
+      inScope(branchNames, row.branch) &&
       returnable.get(row.reference)?.some((line) => line.sold > 0),
   );
 

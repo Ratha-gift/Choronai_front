@@ -160,18 +160,6 @@ export function ScaleSettingsPage() {
     setError("");
     try {
       saveSettings("scale", values);
-      if (laravel) {
-        await request("/settings/scale", {
-          method: "PUT",
-          body: JSON.stringify({
-            scaleEnabled: values.scaleEnabled === "enable",
-            barcodePrefix: prefix,
-            pluDigits: Number(values.pluDigits),
-            weightDigits: Number(values.weightDigits),
-            weightDecimals: Number(values.weightDecimals),
-          }),
-        });
-      }
       notify(t.settingsSaved);
     } catch (saveError) {
       notify(

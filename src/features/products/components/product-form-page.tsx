@@ -1,7 +1,7 @@
 "use client";
 import { RecordHistory } from "@/components/layout/audit-log";
 import { NativeSelect } from "@/components/ui/select";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/icons";
 import { Box } from "@/components/ui/box";
@@ -21,8 +21,8 @@ import {
   toNumber,
   toTyped,
 } from "@/lib/format";
-import { readImage } from "@/lib/image";
-import { uploadOrKeep } from "@/lib/upload";
+import { prepareImage } from "@/lib/image";
+import { blobToDataUrl } from "@/lib/upload";
 import { usePermissions } from "@/features/settings/permissions";
 import { notify } from "@/lib/toast";
 import { nextSku, saveProduct } from "../actions";
@@ -148,10 +148,21 @@ export function ProductFormPage({ productId }: { productId?: string }) {
   const priceGroups = useCollection("priceGroups");
   const suppliers = useCollection("suppliers");
   const [form, setForm] = useState(() => formFrom(existing));
+  const formRef = useRef(form);
   const [quickAdd, setQuickAdd] = useState<QuickAdd | null>(null);
   const [comboSearch, setComboSearch] = useState("");
-  const set = (patch: Partial<Form>) =>
-    setForm((old) => ({ ...old, ...patch }));
+  const [saving, setSaving] = useState(false);
+  const pendingImages = useRef<Set<Promise<void>>>(new Set());
+  const singlePickSeq = useRef(0);
+  const set = (patch: Partial<Form>) => {
+    const next = { ...formRef.current, ...patch };
+    formRef.current = next;
+    setForm(next);
+  };
+  const trackPick = (job: Promise<void>) => {
+    pendingImages.current.add(job);
+    void job.finally(() => pendingImages.current.delete(job));
+  };
 
   const isCombo = form.type === "combo";
   const stocked = form.type === "standard";
@@ -187,7 +198,6 @@ export function ProductFormPage({ productId }: { productId?: string }) {
   }, 0);
 
   const price = toNumber(form.price);
-  const cost = isCombo ? comboCost : toNumber(form.cost);
 
   if (productId && !existing)
     return (
@@ -214,155 +224,189 @@ export function ProductFormPage({ productId }: { productId?: string }) {
     });
   }
 
-  async function pickImage(files: FileList | null, gallery = false) {
+  function pickImage(files: FileList | null, gallery = false) {
     if (!files?.length) return;
-    try {
-      // Photos go to the image bucket (R2); offline they stay in the browser.
-      const warnOffline = (uploaded: boolean[]) => {
-        if (uploaded.includes(false))
+    if (!gallery) {
+      const file = files[0];
+      const pick = ++singlePickSeq.current;
+      const job = (async () => {
+        try {
+          const blob = await prepareImage(file);
+          if (pick !== singlePickSeq.current) return;
+          const url = await blobToDataUrl(blob);
+          if (pick !== singlePickSeq.current) return;
+          // Kept inline until the workspace commit stores it in R2, so saving
+          // never waits for the upload round trip.
+          set({ image: url });
+        } catch {
+          if (pick === singlePickSeq.current)
+            notify(
+              l(["That file is not an image", "ឯកសារនោះមិនមែនជារូបភាពទេ"]),
+              "error",
+            );
+        }
+      })();
+      trackPick(job);
+      return;
+    }
+    const chosen = [...files];
+    const job = (async () => {
+      try {
+        const room = MAX_GALLERY - formRef.current.gallery.length;
+        if (room <= 0 || chosen.length > room)
           notify(
             l([
-              "Could not upload to the server; the photo is kept on this computer for now.",
-              "មិនអាចផ្ទុករូបភាពទៅម៉ាស៊ីនមេបានទេ រូបភាពរក្សាទុកក្នុងកុំព្យូទ័រនេះសិន។",
+              `Up to ${MAX_GALLERY} gallery images`,
+              `រូបភាពវិចិត្រសាលអតិបរមា ${MAX_GALLERY}`,
             ]),
             "error",
           );
-      };
-      if (!gallery) {
-        const { url, uploaded } = await uploadOrKeep(
-          await readImage(files[0]),
-          "products",
+        if (room <= 0) return;
+        const blobs = await Promise.all(
+          chosen.slice(0, room).map((file) => prepareImage(file, 720)),
         );
-        warnOffline([uploaded]);
-        return set({ image: url });
-      }
-      const room = MAX_GALLERY - form.gallery.length;
-      const added = await Promise.all(
-        [...files]
-          .slice(0, room)
-          .map(async (file) =>
-            uploadOrKeep(await readImage(file, 800), "products"),
-          ),
-      );
-      warnOffline(added.map((item) => item.uploaded));
-      set({ gallery: [...form.gallery, ...added.map((item) => item.url)] });
-      if (files.length > room)
+        const urls = await Promise.all(
+          blobs.map((blob) => blobToDataUrl(blob)),
+        );
+        const latest = formRef.current;
+        const space = Math.max(0, MAX_GALLERY - latest.gallery.length);
+        set({ gallery: [...latest.gallery, ...urls.slice(0, space)] });
+      } catch {
         notify(
+          l(["That file is not an image", "ឯកសារនោះមិនមែនជារូបភាពទេ"]),
+          "error",
+        );
+      }
+    })();
+    trackPick(job);
+  }
+
+  async function submit() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      // A photo selected just before pressing Save finishes resizing first.
+      while (pendingImages.current.size)
+        await Promise.all([...pendingImages.current]);
+      const current = formRef.current;
+      const nowIsCombo = current.type === "combo";
+      const nowStocked = current.type === "standard";
+      const nowPrice = toNumber(current.price);
+      const nowCost = nowIsCombo
+        ? current.comboItems.reduce((sum, item) => {
+            const part = products.find(
+              (product) => product.id === item.productId,
+            );
+            return sum + (part ? productCost(part) : 0) * item.quantity;
+          }, 0)
+        : toNumber(current.cost);
+      const sku = current.sku.trim();
+      if (
+        products.some(
+          (product) => product.sku === sku && product.id !== existing?.id,
+        )
+      )
+        return notify(
           l([
-            `Up to ${MAX_GALLERY} gallery images`,
-            `រូបភាពវិចិត្រសាលអតិបរមា ${MAX_GALLERY}`,
+            "This product code is already used",
+            "កូដមុខទំនិញនេះត្រូវបានប្រើរួចហើយ",
           ]),
           "error",
         );
-    } catch {
+      const pluCode = current.pluCode.trim();
+      if (pluCode && !/^\d{1,10}$/.test(pluCode))
+        return notify(
+          l([
+            "The PLU must be digits only (up to 10)",
+            "PLU ត្រូវជាលេខតែប៉ុណ្ណោះ (មិនលើស 10 ខ្ទង់)",
+          ]),
+          "error",
+        );
+      if (
+        pluCode &&
+        products.some(
+          (product) =>
+            String(product.pluCode ?? "") === pluCode &&
+            product.id !== existing?.id,
+        )
+      )
+        return notify(
+          l([
+            "This PLU is already used by another product",
+            "PLU នេះត្រូវបានប្រើដោយទំនិញផ្សេងរួចហើយ",
+          ]),
+          "error",
+        );
+      if (nowIsCombo && !current.comboItems.length)
+        return notify(
+          l([
+            "Add at least one product to the combo",
+            "សូមបន្ថែមមុខទំនិញយ៉ាងហោចណាស់មួយទៅកញ្ចប់",
+          ]),
+          "error",
+        );
+      if (nowPrice <= 0)
+        return notify(
+          l(["Enter a price above 0", "សូមបញ្ចូលតម្លៃធំជាង 0"]),
+          "error",
+        );
+      const unit = nowIsCombo ? "set" : current.unit;
+      const result = saveProduct(
+        {
+          type: current.type,
+          sku,
+          pluCode: pluCode || null,
+          name: current.name.trim(),
+          brand: current.brand,
+          category: current.category,
+          subCategory: current.subCategory,
+          unit,
+          saleUnit: nowIsCombo ? unit : current.saleUnit || unit,
+          purchaseUnit: nowIsCombo ? unit : current.purchaseUnit || unit,
+          cost: nowCost,
+          price: nowPrice,
+          additional: nowIsCombo ? 0 : toNumber(current.additional),
+          promotion:
+            !nowIsCombo && current.promotion && toNumber(current.promoPrice) > 0
+              ? {
+                  price: toNumber(current.promoPrice),
+                  start: current.promoStart,
+                  end: current.promoEnd,
+                  group: current.promoGroup || null,
+                }
+              : null,
+          alertQuantity:
+            nowStocked && current.trackAlert
+              ? toNumber(current.alertQuantity)
+              : 0,
+          quantity: !nowStocked
+            ? 0
+            : existing
+              ? productStock(existing)
+              : toNumber(current.openingStock),
+          comboItems: nowIsCombo ? current.comboItems : [],
+          image: current.image,
+          gallery: current.gallery,
+          customFields: current.showCustom ? current.customFields : [],
+          details: current.details,
+          invoiceDetails: current.invoiceDetails,
+          suppliers: nowIsCombo
+            ? []
+            : current.suppliers.filter((row) => row.supplier),
+        },
+        existing,
+      );
       notify(
-        l(["That file is not an image", "ឯកសារនោះមិនមែនជារូបភាពទេ"]),
-        "error",
+        result === "price"
+          ? t.priceSuccess
+          : result === "added"
+            ? t.addSuccess
+            : t.editSuccess,
       );
+      router.push("/inventory/products");
+    } finally {
+      setSaving(false);
     }
-  }
-
-  function submit() {
-    const sku = form.sku.trim();
-    if (
-      products.some(
-        (product) => product.sku === sku && product.id !== existing?.id,
-      )
-    )
-      return notify(
-        l([
-          "This product code is already used",
-          "កូដមុខទំនិញនេះត្រូវបានប្រើរួចហើយ",
-        ]),
-        "error",
-      );
-    const pluCode = form.pluCode.trim();
-    if (pluCode && !/^\d{1,10}$/.test(pluCode))
-      return notify(
-        l([
-          "The PLU must be digits only (up to 10)",
-          "PLU ត្រូវជាលេខតែប៉ុណ្ណោះ (មិនលើស 10 ខ្ទង់)",
-        ]),
-        "error",
-      );
-    if (
-      pluCode &&
-      products.some(
-        (product) =>
-          String(product.pluCode ?? "") === pluCode &&
-          product.id !== existing?.id,
-      )
-    )
-      return notify(
-        l([
-          "This PLU is already used by another product",
-          "PLU នេះត្រូវបានប្រើដោយទំនិញផ្សេងរួចហើយ",
-        ]),
-        "error",
-      );
-    if (isCombo && !form.comboItems.length)
-      return notify(
-        l([
-          "Add at least one product to the combo",
-          "សូមបន្ថែមមុខទំនិញយ៉ាងហោចណាស់មួយទៅកញ្ចប់",
-        ]),
-        "error",
-      );
-    if (price <= 0)
-      return notify(
-        l(["Enter a price above 0", "សូមបញ្ចូលតម្លៃធំជាង 0"]),
-        "error",
-      );
-    const unit = isCombo ? "set" : form.unit;
-    const result = saveProduct(
-      {
-        type: form.type,
-        sku,
-        pluCode: pluCode || null,
-        name: form.name.trim(),
-        brand: form.brand,
-        category: form.category,
-        subCategory: form.subCategory,
-        unit,
-        saleUnit: isCombo ? unit : form.saleUnit || unit,
-        purchaseUnit: isCombo ? unit : form.purchaseUnit || unit,
-        cost,
-        price,
-        additional: isCombo ? 0 : toNumber(form.additional),
-        promotion:
-          !isCombo && form.promotion && toNumber(form.promoPrice) > 0
-            ? {
-                price: toNumber(form.promoPrice),
-                start: form.promoStart,
-                end: form.promoEnd,
-                group: form.promoGroup || null,
-              }
-            : null,
-        alertQuantity:
-          stocked && form.trackAlert ? toNumber(form.alertQuantity) : 0,
-        quantity: !stocked
-          ? 0
-          : existing
-            ? productStock(existing)
-            : toNumber(form.openingStock),
-        comboItems: isCombo ? form.comboItems : [],
-        image: form.image,
-        gallery: form.gallery,
-        customFields: form.showCustom ? form.customFields : [],
-        details: form.details,
-        invoiceDetails: form.invoiceDetails,
-        suppliers: isCombo ? [] : form.suppliers.filter((row) => row.supplier),
-      },
-      existing,
-    );
-    notify(
-      result === "price"
-        ? t.priceSuccess
-        : result === "added"
-          ? t.addSuccess
-          : t.editSuccess,
-    );
-    router.push("/inventory/products");
   }
 
   const withAdd = (control: ReactNode, kind: QuickAdd, label: Label) => (
@@ -410,7 +454,10 @@ export function ProductFormPage({ productId }: { productId?: string }) {
           accept="image/*"
           multiple={multiple}
           hidden
-          onChange={(event) => onPick(event.target.files)}
+          onChange={(event) => {
+            onPick(event.target.files);
+            event.target.value = "";
+          }}
         />
       </label>
     </div>
@@ -823,7 +870,10 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                     <button
                       type="button"
                       aria-label={t.remove}
-                      onClick={() => set({ image: "" })}
+                      onClick={() => {
+                        singlePickSeq.current++;
+                        set({ image: "" });
+                      }}
                     >
                       ×
                     </button>
@@ -852,7 +902,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                         aria-label={t.remove}
                         onClick={() =>
                           set({
-                            gallery: form.gallery.filter(
+                            gallery: formRef.current.gallery.filter(
                               (_, index) => index !== i,
                             ),
                           })
@@ -1195,8 +1245,10 @@ export function ProductFormPage({ productId }: { productId?: string }) {
             />
           </Field>
           <div className="button-row">
-            <button className="btn btn-primary" type="submit">
-              {title}
+            <button className="btn btn-primary" type="submit" disabled={saving}>
+              {saving
+                ? l(["Saving…", "កំពុងរក្សាទុក…"])
+                : title}
             </button>
             <button
               className="btn btn-default"

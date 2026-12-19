@@ -46,6 +46,8 @@ export type Column<T> = {
   filterOptions?: string[];
   /** Optional combined value for matching a drawer filter. */
   filterValue?: (row: T) => unknown;
+  /** Tree indentation level of the cell (0 = no indent). */
+  indent?: (row: T) => number;
 };
 
 export type HeaderGroup = { label?: Label; span: number };
@@ -685,7 +687,12 @@ export function DataTable<T extends { id: string }>({
                 {columns.map((column) => (
                   <td
                     key={column.key}
-                    className={`align-${align(column)}${column.type === "date" || column.type === "datetime" ? " nowrap" : ""}`}
+                    className={`align-${align(column)}${column.type === "date" || column.type === "datetime" ? " nowrap" : ""}${column.indent ? " tree-cell" : ""}`}
+                    style={
+                      column.indent
+                        ? { paddingLeft: `${12 + column.indent(row) * 24}px` }
+                        : undefined
+                    }
                   >
                     {display(column, row)}
                   </td>

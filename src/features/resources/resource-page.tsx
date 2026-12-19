@@ -16,6 +16,7 @@ import { refreshWorkspace, usesLaravel } from "@/lib/sync";
 import { notify } from "@/lib/toast";
 import { ResourceForm, initialValues } from "./resource-form";
 import { usePermissions } from "@/features/settings/permissions";
+import { inScope, sellingBranches, depthOf } from "@/features/settings/branch-tree";
 import type { FilterSource, ResourceDef } from "./types";
 
 /** List page for one collection: table, add/edit modal, delete, export. */
@@ -26,21 +27,26 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
   const { add, update, remove } = collection;
   // Users without "See all branches" only get their own branch's records,
   // and a definition can hide rows of its own (filterRows).
-  const { branch, warehouse, may } = usePermissions();
+  const { branch, branchNames, warehouseNames, may } = usePermissions();
   // Buttons follow Settings → Group Permissions (the same rules as the API).
   const mayAdd = may(def.id, "add");
   const mayDelete = may(def.id, "delete");
   const inBranch =
-    branch && def.branchOf
+    def.branchOf && (branchNames !== null || warehouseNames !== null)
       ? collection.rows.filter((row) =>
           def.branchOf!(row).some(
-            (name) => name === branch || (warehouse && name === warehouse),
+            (name) =>
+              inScope(branchNames, name) || inScope(warehouseNames, name),
           ),
         )
       : collection.rows;
-  const rows = def.filterRows ? inBranch.filter(def.filterRows) : inBranch;
+  const filtered = def.filterRows ? inBranch.filter(def.filterRows) : inBranch;
+  const rows = def.orderRows ? def.orderRows(filtered) : filtered;
   const [selected, setSelected] = useState<string[]>([]);
   const [editing, setEditing] = useState<Row | "new" | null>(null);
+  const [addPreset, setAddPreset] = useState<Record<string, string | number> | null>(
+    null,
+  );
   const [viewing, setViewing] = useState<Row | null>(null);
   // WeERP: the ▼ button at the top right shows or hides the date filter.
   // Remembered per page in this browser (not shared with other devices).
@@ -54,7 +60,19 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
   const edit = (row: Row) =>
     def.editHref ? router.push(def.editHref(row)) : setEditing(row);
   const noun = l(def.noun);
-  const columns = useFilterColumns(def);
+  const baseColumns = useFilterColumns(def);
+  const allBranches = useMemo(() => {
+    const byId = new Map(collection.rows.map((row) => [String(row.id), row]));
+    return baseColumns.map((column, index) =>
+      def.indentOf && index === 0
+        ? {
+            ...column,
+            indent: (row: Row) => depthOf(row, byId),
+          }
+        : column,
+    );
+  }, [baseColumns, def, collection.rows]);
+  const columns = allBranches;
 
   async function deleteRows(targets: Row[]) {
     if (!targets.length) return;
@@ -70,6 +88,7 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
           "This record is linked to a completed workflow and cannot be deleted.",
           "កំណត់ត្រានេះមិនអាចលុបបានទេ ព្រោះមានប្រតិបត្តិការភ្ជាប់។",
         ]),
+        "error",
       );
       return;
     }
@@ -132,7 +151,10 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
     actions.push({
       icon: "plus",
       label: `${t.addVerb} ${noun}`,
-      onClick: () => setEditing("new"),
+      onClick: () => {
+        setAddPreset(null);
+        setEditing("new");
+      },
     });
   if (mayDelete)
     actions.push({
@@ -143,15 +165,21 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
       disabled: selected.length === 0,
     });
 
+  const showDetails = (row: Row) =>
+    !!def.details && (def.showDetails ? def.showDetails(row) : true);
   const rowActions = (row: Row) =>
     def.rowActions === "icons" ? (
       <IconActions
         items={[
-          ...(def.details
+          ...(showDetails(row)
             ? [
                 {
                   icon: "eye" as const,
-                  label: def.detailsLabel ? l(def.detailsLabel) : t.details,
+                  label: def.detailsLabel
+                    ? typeof def.detailsLabel === "function"
+                      ? def.detailsLabel(row, l)
+                      : l(def.detailsLabel)
+                    : t.details,
                   color: "info" as const,
                   onClick: () => setViewing(row),
                 },
@@ -182,12 +210,14 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
     ) : (
       <ActionMenu
         items={[
-          ...(def.details
+          ...(showDetails(row)
             ? [
                 {
                   icon: "file" as const,
                   label: def.detailsLabel
-                    ? l(def.detailsLabel)
+                    ? typeof def.detailsLabel === "function"
+                      ? def.detailsLabel(row, l)
+                      : l(def.detailsLabel)
                     : `${noun} ${t.detailsSuffix}`,
                   onClick: () => setViewing(row),
                 },
@@ -197,6 +227,7 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             navigate: (href) => router.push(href),
             l,
             branch,
+            branchNames,
           }) ?? []),
           ...(canEdit && (def.canManageRow?.(row) ?? true)
             ? [
@@ -226,8 +257,11 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
       <Box
         icon={def.icon}
         title={
-          branch && def.branchOf
-            ? l(def.title).replace(/\(.*\)$/, `(${branch})`)
+          branchNames && branchNames.length && def.branchOf
+            ? l(def.title).replace(
+                /\(.*\)$/,
+                `(${branchNames.join(", ")})`,
+              )
             : l(def.title)
         }
         intro={t.tableIntro}
@@ -247,7 +281,11 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
             // Any list with a details view opens it on a row click; a resource
             // with its own click handler (e.g. POS Sales → receipt) keeps it.
             def.onRowClick ??
-            (def.details ? (row) => setViewing(row) : undefined)
+            (def.details
+              ? (row) => {
+                  if (showDetails(row)) setViewing(row);
+                }
+              : undefined)
           }
           periodFilter={def.periodFilter}
           periodOpen={filterOpen}
@@ -260,15 +298,22 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
           title={`${editing === "new" ? t.addVerb : t.editVerb} ${noun}`}
           fields={def.fields}
           columns={def.formColumns}
-          initial={initialValues(
-            def.fields,
-            // Every record (not only the shown ones), e.g. for the next code.
-            collection.rows,
-            editing === "new" ? undefined : editing,
-          )}
+          initial={{
+            ...initialValues(
+              def.fields,
+              // Every record (not only the shown ones), e.g. for the next code.
+              collection.rows,
+              editing === "new" ? undefined : editing,
+            ),
+            ...(editing === "new" && addPreset ? addPreset : {}),
+          }}
           submitLabel={`${editing === "new" ? t.addVerb : t.editVerb} ${noun}`}
           recordId={editing === "new" ? undefined : String(editing.id)}
-          onClose={() => setEditing(null)}
+          record={editing === "new" ? undefined : editing}
+          onClose={() => {
+            setEditing(null);
+            setAddPreset(null);
+          }}
           onSave={async (input) => {
             const existing = editing === "new" ? undefined : editing;
             // Accounts are written through the users API: the password stays
@@ -306,7 +351,7 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
       {def.details && viewing && (
         <Modal
           open
-          size="lg"
+          size={def.detailsSize ?? "lg"}
           onClose={() => setViewing(null)}
           title={
             def.detailsTitle
@@ -323,7 +368,16 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
           }
         >
           <div className="print-area">
-            {def.details(viewing, { close: () => setViewing(null) })}
+            {def.details(viewing, {
+              close: () => setViewing(null),
+              openAdd: mayAdd
+                ? (preset) => {
+                    setViewing(null);
+                    setAddPreset(preset ?? null);
+                    setEditing("new");
+                  }
+                : undefined,
+            })}
           </div>
         </Modal>
       )}
@@ -343,7 +397,7 @@ function useFilterColumns(def: ResourceDef) {
     const names = (rows: Row[], field: string) =>
       rows.map((row) => String(row[field] ?? ""));
     const options: Record<FilterSource, string[]> = {
-      branches: names(branches, "name"),
+      branches: names(sellingBranches(branches), "name"),
       warehouses: names(warehouses, "name"),
       users: names(users, "username"),
       customers: names(customers, "name"),

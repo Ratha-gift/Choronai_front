@@ -7,6 +7,10 @@ import {
 import { makeId } from "@/lib/format";
 import { readStored } from "@/lib/store";
 import { currentUsername, prepareUser, type UserError } from "@/lib/auth";
+import {
+  isSellingBranch,
+  sellingBranchIds,
+} from "@/features/settings/branch-tree";
 import type { Row } from "@/data/types";
 
 const USER_ERRORS: Record<UserError, Label> = {
@@ -172,6 +176,7 @@ export const recordResources: ResourceDef[] = [
     noun: ["Reward", "រង្វាន់"],
     icon: "filter",
     columns: [
+      col("image", "Image", "រូបភាព", "image", { sortable: false, width: 70 }),
       col("code", "Code", "កូដ", undefined, { align: "center" }),
       col("name", "Name", "ឈ្មោះ", undefined, { align: "center" }),
       col("type", "Type", "ប្រភេទ", undefined, { align: "center" }),
@@ -184,6 +189,11 @@ export const recordResources: ResourceDef[] = [
         default: (rows) => `RW${String(rows.length + 1).padStart(3, "0")}`,
       }),
       required("name", "Name", "ឈ្មោះ"),
+      field("image", "Image", "រូបភាព", {
+        type: "image",
+        imageFolder: "products",
+        full: true,
+      }),
       required("type", "Type", "ប្រភេទ", {
         type: "select",
         options: [
@@ -346,6 +356,7 @@ export const recordResources: ResourceDef[] = [
           name: "branches",
           field: "name",
           filter: (row, values) => {
+            if (isSellingBranch(row) === false) return false;
             const group = getRows("userGroups").find(
               (candidate) =>
                 String(candidate.description ?? "") === String(values.group ?? ""),
@@ -358,7 +369,10 @@ export const recordResources: ResourceDef[] = [
                   on && key.startsWith("branches.") && key !== "branches.all",
               )
               .map(([key]) => key.slice("branches.".length));
-            return !ticks.length || ticks.includes(String(row.id));
+            if (!ticks.length) return true;
+            return sellingBranchIds(ticks, getRows("branches")).includes(
+              String(row.id),
+            );
           },
         },
       }),

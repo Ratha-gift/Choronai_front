@@ -45,6 +45,7 @@ import { canPerform } from "@/lib/permissions";
 import { reverseSalePoints } from "@/features/pos/loyalty";
 import { warehouseOfBranch } from "@/features/settings/branches";
 import { usePermissions } from "@/features/settings/permissions";
+import { isSellingBranch } from "@/features/settings/branch-tree";
 
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
@@ -100,8 +101,19 @@ export function TransactionForm({
         Transaction | undefined)
     : undefined;
 
-  // Users without "See all branches" work inside their own branch.
-  const { branch: ownBranch, warehouse: ownWarehouse } = usePermissions();
+  // Users without "See all branches" work inside their branch scope.
+  const {
+    branch: ownBranch,
+    warehouse: ownWarehouse,
+    branchNames,
+    warehouseNames,
+  } = usePermissions();
+  const lockedBranch =
+    branchNames !== null && branchNames.length === 1 ? branchNames[0] : "";
+  const lockedWarehouse =
+    warehouseNames !== null && warehouseNames.length === 1
+      ? warehouseNames[0]
+      : "";
   const startBranch = ownBranch ?? String(settings.defaultBranch ?? "");
   const fresh = () => ({
     date: localDateTime(),
@@ -367,6 +379,7 @@ export function TransactionForm({
           "Select a warehouse belonging to this branch.",
           "សូមជ្រើសឃ្លាំងដែលជារបស់សាខានេះ។",
         ]),
+        "error",
       );
       return;
     }
@@ -398,6 +411,7 @@ export function TransactionForm({
             "Return exceeds the remaining sale quantity or amount.",
             "ការត្រឡប់លើសបរិមាណ ឬទឹកប្រាក់លក់ដែលនៅសល់។",
           ]),
+          "error",
         );
         return;
       }
@@ -413,6 +427,7 @@ export function TransactionForm({
           "A received transfer cannot be edited. Create a correction instead.",
           "មិនអាចកែការផ្ទេរដែលបានទទួលរួចទេ។",
         ]),
+        "error",
       );
       return;
     }
@@ -430,6 +445,7 @@ export function TransactionForm({
           "Enter valid positive quantities and prices.",
           "សូមបញ្ចូលបរិមាណ និងតម្លៃត្រឹមត្រូវ។",
         ]),
+        "error",
       );
       return;
     }
@@ -442,6 +458,7 @@ export function TransactionForm({
           "Not enough stock in the sending warehouse.",
           "ស្តុកក្នុងឃ្លាំងផ្ញើមិនគ្រប់គ្រាន់។",
         ]),
+        "error",
       );
       return;
     }
@@ -455,6 +472,7 @@ export function TransactionForm({
           "Approved adjustment cannot create negative stock.",
           "ការកែស្តុកមិនអាចធ្វើឱ្យស្តុកអវិជ្ជមានបានទេ។",
         ]),
+        "error",
       );
       return;
     }
@@ -468,6 +486,7 @@ export function TransactionForm({
           "You do not have permission to approve, accept or reject, or to change an approved record.",
           "អ្នកមិនមានសិទ្ធិអនុម័ត ទទួលយក ឬបដិសេធទេ។",
         ]),
+        "error",
       );
       return;
     }
@@ -481,6 +500,7 @@ export function TransactionForm({
           "Select a different destination branch and its warehouse.",
           "សូមជ្រើសរើសសាខា និងឃ្លាំងគោលដៅ។",
         ]),
+        "error",
       );
       return;
     }
@@ -509,6 +529,7 @@ export function TransactionForm({
             "Receipt exceeds the remaining transfer quantity or destination does not match.",
             "បរិមាណទទួលលើសការផ្ទេរ ឬគោលដៅមិនត្រឹមត្រូវ។",
           ]),
+          "error",
         );
         return;
       }
@@ -814,13 +835,15 @@ export function TransactionForm({
               className="form-control"
               required
               value={form.branch}
-              disabled={!!ownBranch}
+              disabled={!!lockedBranch}
               onChange={(event) =>
                 set({
                   branch: event.target.value,
                   // The branch's own warehouse comes with it.
                   warehouse:
-                    ownWarehouse || warehouseOfBranch(event.target.value) || "",
+                    lockedWarehouse ||
+                    warehouseOfBranch(event.target.value) ||
+                    "",
                   // A branch cannot send to itself.
                   ...(event.target.value === form.toBranch
                     ? { toBranch: "" }
@@ -829,7 +852,12 @@ export function TransactionForm({
               }
             >
               {branches.rows
-                .filter((row) => !ownBranch || String(row.name) === ownBranch)
+                .filter(
+                  (row) =>
+                    isSellingBranch(row) &&
+                    (branchNames === null ||
+                      branchNames.includes(String(row.name))),
+                )
                 .map((row) => (
                   <option key={row.id}>{String(row.name)}</option>
                 ))}
@@ -848,7 +876,11 @@ export function TransactionForm({
                   {l(["No branch: thrown away", "គ្មានសាខា៖ ទំនិញបោះចោល"])}
                 </option>
                 {branches.rows
-                  .filter((row) => String(row.name) !== form.branch)
+                  .filter(
+                    (row) =>
+                      isSellingBranch(row) &&
+                      String(row.name) !== form.branch,
+                  )
                   .map((row) => (
                     <option key={row.id}>{String(row.name)}</option>
                   ))}
@@ -897,7 +929,7 @@ export function TransactionForm({
                 className="form-control"
                 required
                 value={form.warehouse}
-                disabled={!!ownWarehouse}
+                disabled={!!lockedWarehouse}
                 onChange={(event) => set({ warehouse: event.target.value })}
               >
                 <option value="">{t.select}</option>
@@ -905,7 +937,8 @@ export function TransactionForm({
                   .filter(
                     (row) =>
                       (row.branch || "Central") === form.branch &&
-                      (!ownWarehouse || String(row.name) === ownWarehouse),
+                      (warehouseNames === null ||
+                        warehouseNames.includes(String(row.name))),
                   )
                   .map((row) => (
                     <option key={row.id}>{String(row.name)}</option>
@@ -1073,7 +1106,7 @@ export function TransactionForm({
                   </td>
                 );
                 return (
-                  <tr key={`${line.productId}|${line.expiry ?? ""}`}>
+                  <tr key={`${line.productId}-${index}`}>
                     <td>
                       {line.code} - {line.name}
                     </td>

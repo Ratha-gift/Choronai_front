@@ -76,6 +76,8 @@ function ToastHost() {
     if (el.matches(":popover-open")) el.hidePopover();
     el.showPopover();
   }, [toast]);
+  const icon =
+    toast?.kind === "error" ? "alert" : toast?.kind === "info" ? "info" : "check";
   return (
     <div
       ref={ref}
@@ -87,7 +89,7 @@ function ToastHost() {
       {toast && (
         <>
           <span className="toast-icon">
-            <Icon name={toast.kind === "error" ? "alert" : "check"} size={16} />
+            <Icon name={icon} size={16} />
           </span>
           <span>{toast.text}</span>
         </>

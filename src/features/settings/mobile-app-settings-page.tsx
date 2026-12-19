@@ -4,7 +4,8 @@ import { Box } from "@/components/ui/box";
 import { Field, Fieldset, FormGrid } from "@/components/ui/fields";
 import { useLanguage } from "@/i18n";
 import { makeId } from "@/lib/format";
-import { useStored } from "@/lib/store";
+import { storedLaravelMode, useStored } from "@/lib/store";
+import { usesLaravel } from "@/lib/sync";
 import { notify } from "@/lib/toast";
 import { uploadOrKeep } from "@/lib/upload";
 import {
@@ -110,6 +111,12 @@ export function MobileAppSettingsPage() {
   const stored = normalize({ ...MOBILE_DEFAULTS, ...saved });
   const [values, setValues] = useState<MobileSettings>(stored);
   const [busy, setBusy] = useState(false);
+  // Offline before connectWorkspace has learned the backend, the remembered
+  // flag still keeps Save from pretending to store server-only settings locally.
+  const laravel = usesLaravel() || storedLaravelMode();
+  const [remoteReady, setRemoteReady] = useState(!laravel);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   const [pushTitle, setPushTitle] = useState("");
   const [pushBody, setPushBody] = useState("");
@@ -129,12 +136,48 @@ export function MobileAppSettingsPage() {
     void loadBroadcasts().catch(() => undefined);
   }, [loadBroadcasts]);
 
+  // In Laravel mode these settings (and their base64 images) are not part of
+  // the workspace snapshot. Load them from their own endpoint, and never let
+  // Save run from defaults before that answer has arrived.
+  useEffect(() => {
+    if (!laravel) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch("/api/backend/settings/mobile", {
+          cache: "no-store",
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok)
+          throw new Error(
+            String(data.message || `Request failed (${response.status})`),
+          );
+        if (cancelled) return;
+        setValues(
+          normalize({
+            ...MOBILE_DEFAULTS,
+            ...(data as Partial<MobileSettings>),
+          }),
+        );
+        setRemoteReady(true);
+      } catch {
+        if (!cancelled) setLoadFailed(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [laravel, loadAttempt]);
+
   const sendPush = async () => {
     const title = pushTitle.trim();
     const body = pushBody.trim();
     if (!title || !body) {
       setPushError(
-        l(["Write a title and a message first.", "សូមសរសេរចំណងជើង និងសារជាមុន។"]),
+        l([
+          "Write a title and a message first.",
+          "សូមសរសេរចំណងជើង និងសារជាមុន។",
+        ]),
       );
       return;
     }
@@ -210,10 +253,7 @@ export function MobileAppSettingsPage() {
     for (const file of files) {
       if (file.size > 2 * 1024 * 1024) {
         notify(
-          l([
-            "Choose an image smaller than 2 MB",
-            "សូមជ្រើសរូបភាពតូចជាង 2 MB",
-          ]),
+          l(["Choose an image smaller than 2 MB", "សូមជ្រើសរូបភាពតូចជាង 2 MB"]),
           "error",
         );
         continue;
@@ -232,6 +272,8 @@ export function MobileAppSettingsPage() {
   };
 
   const save = async () => {
+    // Enter in a text field can submit even when the button is disabled.
+    if (laravel && !remoteReady) return;
     setBusy(true);
     try {
       // New pictures are still data URLs; send them to the image bucket once.
@@ -240,9 +282,8 @@ export function MobileAppSettingsPage() {
           banner.image.startsWith("data:")
             ? {
                 ...banner,
-                image: (
-                  await uploadOrKeep(banner.image, "business-images")
-                ).url,
+                image: (await uploadOrKeep(banner.image, "business-images"))
+                  .url,
               }
             : banner,
         ),
@@ -265,21 +306,45 @@ export function MobileAppSettingsPage() {
       const supportTelegrams = values.supportTelegrams
         .map((row) => row.trim())
         .filter(Boolean);
-      setSaved({
+      const next = {
         ...values,
         banners,
         catalogAlbums,
         supportPhones,
         supportTelegrams,
-      });
-      setValues((old) => ({
-        ...old,
-        banners,
-        catalogAlbums,
-        supportPhones,
-        supportTelegrams,
-      }));
+      };
+      if (laravel) {
+        const response = await fetch("/api/backend/settings/mobile", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(next),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok)
+          throw new Error(
+            String(data?.message || `Request failed (${response.status})`),
+          );
+        setValues(
+          normalize({
+            ...MOBILE_DEFAULTS,
+            ...(data ?? next),
+          }),
+        );
+      } else {
+        setSaved(next);
+        setValues(next);
+      }
       notify(t.settingsSaved);
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? error.message
+          : l([
+              "Could not save the Mobile App settings.",
+              "មិនអាចរក្សាទុកការកំណត់កម្មវិធីទូរស័ព្ទបានទេ។",
+            ]),
+        "error",
+      );
     } finally {
       setBusy(false);
     }
@@ -301,6 +366,35 @@ export function MobileAppSettingsPage() {
           void save();
         }}
       >
+        {laravel && !remoteReady && !loadFailed ? (
+          <p className="help-note">
+            {l([
+              "Loading saved settings…",
+              "កំពុងផ្ទុកការកំណត់ដែលបានរក្សាទុក…",
+            ])}
+          </p>
+        ) : null}
+        {laravel && loadFailed ? (
+          <div className="help-note" style={{ color: "#b3261e" }}>
+            <p>
+              {l([
+                "Could not load the saved Mobile App settings. Saving is disabled so the current data is not overwritten.",
+                "មិនអាចផ្ទុកការកំណត់កម្មវិធីទូរស័ព្ទដែលបានរក្សាទុកបានទេ។ ការរក្សាទុកត្រូវបានបិទ ដើម្បីកុំឱ្យទិន្នន័យបច្ចុប្បន្នត្រូវបានសរសេរជាន់។",
+              ])}
+            </p>
+            <button
+              type="button"
+              className="btn btn-default"
+              onClick={() => {
+                setLoadFailed(false);
+                setRemoteReady(false);
+                setLoadAttempt((attempt) => attempt + 1);
+              }}
+            >
+              {l(["Try again", "ព្យាយាមម្តងទៀត"])}
+            </button>
+          </div>
+        ) : null}
         <Fieldset legend={l(["App", "App"])}>
           <FormGrid columns={3}>
             <Field label={l(["Shop name", "ឈ្មោះហាង"])}>
@@ -350,9 +444,7 @@ export function MobileAppSettingsPage() {
           </div>
         </Fieldset>
 
-        <Fieldset
-          legend={l(["Contact & support", "ទំនាក់ទំនង និងជំនួយ"])}
-        >
+        <Fieldset legend={l(["Contact & support", "ទំនាក់ទំនង និងជំនួយ"])}>
           <p className="help-note">
             {l([
               "Shown in the app under Settings → Contact & Support. Guests can call a phone number or open a Telegram account with one tap.",
@@ -446,9 +538,7 @@ export function MobileAppSettingsPage() {
             <button
               type="button"
               className="btn btn-default"
-              onClick={() =>
-                updateTelegrams([...values.supportTelegrams, ""])
-              }
+              onClick={() => updateTelegrams([...values.supportTelegrams, ""])}
             >
               {l(["+ Add Telegram", "+ បន្ថែម Telegram"])}
             </button>
@@ -528,8 +618,7 @@ export function MobileAppSettingsPage() {
                     value={banner.action}
                     onChange={(event) =>
                       setBanner(banner.id, {
-                        action: event.target
-                          .value as MobileBanner["action"],
+                        action: event.target.value as MobileBanner["action"],
                       })
                     }
                   >
@@ -537,9 +626,7 @@ export function MobileAppSettingsPage() {
                     <option value="category">
                       {l(["Category", "ប្រភេទ"])}
                     </option>
-                    <option value="product">
-                      {l(["Product", "ទំនិញ"])}
-                    </option>
+                    <option value="product">{l(["Product", "ទំនិញ"])}</option>
                     <option value="link">{l(["Web link", "តំណវែប"])}</option>
                     <option value="catalog">
                       {l(["E-catalog", "E-catalog"])}
@@ -653,9 +740,7 @@ export function MobileAppSettingsPage() {
           <button
             type="button"
             className="btn btn-default"
-            onClick={() =>
-              set({ banners: [...values.banners, blankBanner()] })
-            }
+            onClick={() => set({ banners: [...values.banners, blankBanner()] })}
           >
             {l(["+ Add banner", "+ បន្ថែមបដា"])}
           </button>
@@ -836,10 +921,7 @@ export function MobileAppSettingsPage() {
                 maxLength={80}
                 value={pushTitle}
                 onChange={(event) => setPushTitle(event.target.value)}
-                placeholder={l([
-                  "Today's promotion",
-                  "ការផ្សព្វផ្សាយថ្ងៃនេះ",
-                ])}
+                placeholder={l(["Today's promotion", "ការផ្សព្វផ្សាយថ្ងៃនេះ"])}
               />
             </Field>
             <Field
@@ -908,7 +990,11 @@ export function MobileAppSettingsPage() {
           ) : null}
         </Fieldset>
 
-        <button className="btn btn-primary" type="submit" disabled={busy}>
+        <button
+          className="btn btn-primary"
+          type="submit"
+          disabled={busy || (laravel && !remoteReady)}
+        >
           {busy ? "…" : t.updateSettings}
         </button>
       </form>
