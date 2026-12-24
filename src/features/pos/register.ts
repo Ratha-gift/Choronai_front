@@ -84,7 +84,17 @@ export function summarize(
   const cash = byMethod.Cash ?? 0;
   return {
     byMethod,
-    notPaid: sum(mine, "balance"),
+    notPaid: mine.reduce(
+      (total, row) =>
+        total +
+        Math.max(
+          0,
+          toNumber(row.grandTotal) -
+            toNumber(row.paid) -
+            toNumber(row.returned),
+        ),
+      0,
+    ),
     discounts: sum(mine, "discount"),
     totalSales: sum(mine, "grandTotal"),
     refunds,

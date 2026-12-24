@@ -13,6 +13,10 @@ import { exportMoney, formatMoney, moneyHeader } from "@/lib/format";
 import { notify } from "@/lib/toast";
 import { CSV_COLUMNS, deleteProduct, openProductDialog } from "../actions";
 import { categoryLabel } from "../labels";
+import {
+  rememberProductsScroll,
+  useRestoreProductsScroll,
+} from "../list-scroll";
 import { activePrice, promotionActive } from "../promotion";
 import {
   isLowStock,
@@ -34,6 +38,7 @@ export function ProductsView() {
   const router = useRouter();
   const { products } = useProducts();
   const unit = (product: Product) => productUnit(product);
+  useRestoreProductsScroll();
   // "" = All Warehouses; otherwise the quantity column shows that warehouse.
   const [picked, setWarehouse] = useState("");
   // Users without "See all branches" only see warehouses in their scope.
@@ -198,6 +203,7 @@ export function ProductsView() {
         columns={columns}
         rows={visibleProducts}
         initialSort={{ key: "name" }}
+        viewKey="inventory-products"
         toolbar={
           !lockedWarehouse && (
             <div className="warehouse-picker">
@@ -234,8 +240,10 @@ export function ProductsView() {
                     {
                       icon: "edit" as const,
                       label: t.edit,
-                      onClick: () =>
-                        router.push(`/inventory/products/edit/${product.id}`),
+                      onClick: () => {
+                        rememberProductsScroll();
+                        router.push(`/inventory/products/edit/${product.id}`);
+                      },
                     },
                   ]
                 : []),

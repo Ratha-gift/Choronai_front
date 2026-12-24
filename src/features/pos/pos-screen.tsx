@@ -24,7 +24,7 @@ import {
   useProducts,
 } from "@/features/products/store";
 import type { Category, Product } from "@/features/products/types";
-import { usePosCatalog } from "@/features/products/pos-catalog";
+import { offlineCatalogPage, usePosCatalog } from "@/features/products/pos-catalog";
 import { activePrice, promotionActive } from "@/features/products/promotion";
 import { resources } from "@/features/resources";
 import {
@@ -54,6 +54,8 @@ import {
   toNumber,
 } from "@/lib/format";
 import { useHydrated, useStored } from "@/lib/store";
+import { useSyncStatus } from "@/lib/sync";
+import { useOnline } from "@/lib/use-online";
 import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
@@ -94,7 +96,7 @@ type Panel =
   | null;
 
 /** Remounts once stored data is available so defaults come from settings. */
-export function PosPage() {
+export function PosPage({ onExit }: { onExit?: () => void } = {}) {
   const hydrated = useHydrated();
   const { can } = usePermissions();
   const { l } = useLanguage();
@@ -114,10 +116,10 @@ export function PosPage() {
         </Link>
       </section>
     );
-  return <PosScreen key={hydrated ? "stored" : "seed"} />;
+  return <PosScreen key={hydrated ? "stored" : "seed"} onExit={onExit} />;
 }
 
-function PosScreen() {
+function PosScreen({ onExit }: { onExit?: () => void }) {
   const { language, l, t } = useLanguage();
   const [pos, setPos] = useSettings("pos");
   // Deleting an order needs the shared POS PIN when one is set. Local/demo
@@ -203,6 +205,26 @@ function PosScreen() {
     isCashier &&
     (Boolean(pin) || Boolean(pinHash) || Boolean(pos.hasPin));
   const router = useRouter();
+  const online = useOnline();
+  const { status: syncStatus } = useSyncStatus();
+  const offline = !online || syncStatus === "offline";
+  const stayOffline = () =>
+    notify(
+      l([
+        "Offline: the POS stays open until the connection returns.",
+        "អូហ្វឡាញ៖ ផ្ទាំងលក់នឹងនៅបើករហូតដល់មានការតភ្ជាប់វិញ។",
+      ]),
+      "info",
+    );
+  const exit =
+    onExit ??
+    (() => {
+      if (offline) {
+        stayOffline();
+        return;
+      }
+      router.push("/");
+    });
   const hydrated = useHydrated();
   const username = session?.username ?? "";
   // Cashiers sell inside an open register (shift); see register.ts.
@@ -224,6 +246,7 @@ function PosScreen() {
       ? warehouseNames[0]
       : "";
   const [warehouse, setWarehouse] = useState(() => {
+    if (register?.warehouse) return register.warehouse;
     if (ownWarehouse) return ownWarehouse;
     const me = getRows("users").find((row) => row.username === username);
     const branch = String(me?.branch || pos.defaultBranch || "");
@@ -292,7 +315,29 @@ function PosScreen() {
     perPage,
     warehouseId,
   );
-  const searchCatalog = usePosCatalog(search, "all", 0, 8, warehouseId);
+  const searchCatalog = usePosCatalog(search, "all", 0, 8, warehouseId, search.trim().length > 0);
+  const localGrid = useMemo(
+    () =>
+      offlineCatalogPage(
+        allowedProducts,
+        gridFilter,
+        activeCategory,
+        page,
+        perPage,
+      ),
+    [allowedProducts, gridFilter, activeCategory, page, perPage],
+  );
+  const localSearch = useMemo(
+    () => offlineCatalogPage(allowedProducts, search, "all", 0, 8),
+    [allowedProducts, search],
+  );
+  const gridOffline = !gridCatalog.online;
+  const gridProducts = gridOffline ? localGrid.products : gridCatalog.products;
+  const gridTotal = gridOffline ? localGrid.total : gridCatalog.total;
+  const searchOffline = gridOffline || !searchCatalog.online;
+  const searchProducts = searchOffline
+    ? localSearch.products
+    : searchCatalog.products;
   const allowOversell = system.overSelling !== "no";
   // Shop details for the receipt come from the selected branch record.
   const branchRow = branches.rows.find(
@@ -308,15 +353,15 @@ function PosScreen() {
     return () => clearInterval(timer);
   }, []);
 
-  const pages = Math.max(1, Math.ceil(gridCatalog.total / perPage));
+  const pages = Math.max(1, Math.ceil(gridTotal / perPage));
   useEffect(() => setPage(0), [activeCategory, gridFilter, warehouseId]);
 
   const matches = search.trim()
     ? allowedIds
-      ? searchCatalog.products.filter((product) =>
+      ? searchProducts.filter((product) =>
           allowedIds.includes(String(product.id)),
         )
-      : searchCatalog.products
+      : searchProducts
     : [];
 
   const memberMatches = useMemo(() => {
@@ -755,16 +800,26 @@ function PosScreen() {
   const brandLogo = logo || DEFAULT_LOGO;
   const inCart = (id: string) =>
     cart.items.find((line) => line.productId === id)?.quantity ?? 0;
-  const from = gridCatalog.total ? page * perPage + 1 : 0;
-  const to = Math.min(gridCatalog.total, (page + 1) * perPage);
+  const from = gridTotal ? page * perPage + 1 : 0;
+  const to = Math.min(gridTotal, (page + 1) * perPage);
   const visibleProducts = allowedIds
-    ? gridCatalog.products.filter((product) =>
+    ? gridProducts.filter((product) =>
         allowedIds.includes(String(product.id)),
       )
-    : gridCatalog.products;
+    : gridProducts;
 
   return (
-    <div className="pos">
+    <div
+      className="pos"
+      onClickCapture={(event) => {
+        if (!offline) return;
+        const link = (event.target as Element | null)?.closest?.("a[href]");
+        if (!link) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stayOffline();
+      }}
+    >
       <header className="pos-header">
         <Link href="/" className="pos-brand" title={t.dashboard}>
           <span className="pos-logo">
@@ -811,7 +866,13 @@ function PosScreen() {
               type="button"
               className="pos-nav-btn close-register"
               title={l(["Close Register", "បិទបញ្ជរ"])}
-              onClick={() => setPanel("close-register")}
+              onClick={() => {
+                if (offline) {
+                  stayOffline();
+                  return;
+                }
+                setPanel("close-register");
+              }}
             >
               <Icon name="lock" />
               <span>{l(["Close Register", "បិទបញ្ជរ"])}</span>
@@ -1382,11 +1443,11 @@ function PosScreen() {
                 ))}
               </div>
             </div>
-            {!gridCatalog.online && (
+            {gridOffline && (
               <p className="cart-empty" role="status">
                 {l([
-                  "Offline. Only products already cached on this device are available.",
-                  "ក្រៅបណ្ដាញ។ អាចប្រើបានតែទំនិញដែលបាន cache ក្នុងឧបករណ៍នេះរួចប៉ុណ្ណោះ។",
+                  "Offline. Showing products saved on this device.",
+                  "ក្រៅបណ្ដាញ។ បង្ហាញទំនិញដែលបានរក្សាទុកក្នុងឧបករណ៍នេះ។",
                 ])}
               </p>
             )}
@@ -1480,7 +1541,7 @@ function PosScreen() {
             {pages > 1 && (
               <div className="pos-pager">
                 <span>
-                  {from}–{to} / {gridCatalog.total}
+                  {from}–{to} / {gridTotal}
                 </span>
                 <div>
                   <button
@@ -1538,7 +1599,7 @@ function PosScreen() {
           username={username}
           warehouse={warehouse}
           rate={rate}
-          onCancel={() => router.push("/")}
+          onCancel={exit}
         />
       )}
       {panel === "close-register" && register && (
@@ -1547,10 +1608,15 @@ function PosScreen() {
           rate={rate}
           onClose={() => setPanel(null)}
           onClosed={() => {
-            setLeaving(true);
             setPanel(null);
             notify(l(["Register closed", "បានបិទបញ្ជរ"]));
-            router.push("/");
+            if (offline) {
+              setLeaving(false);
+              stayOffline();
+              return;
+            }
+            setLeaving(true);
+            exit();
           }}
         />
       )}

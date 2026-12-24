@@ -42,6 +42,7 @@ import {
   type TransactionKind,
 } from "./kinds";
 import { canPerform } from "@/lib/permissions";
+import { usesLaravel } from "@/lib/sync";
 import { reverseSalePoints } from "@/features/pos/loyalty";
 import { warehouseOfBranch } from "@/features/settings/branches";
 import { usePermissions } from "@/features/settings/permissions";
@@ -64,6 +65,8 @@ export function TransactionForm({
   recordId?: string;
 }) {
   const kind = KINDS[kindId];
+  // Stock adjustments show the stock now and the stock after saving.
+  const isAdjust = kind.price === "none";
   const { l, t } = useLanguage();
   const router = useRouter();
   const requestedIssue = useSearchParams().get("issue") ?? "";
@@ -228,8 +231,8 @@ export function TransactionForm({
     title: string;
     batches: { expiry: string | null; quantity: number }[];
   } | null>(null);
-  // Current quantity of each chosen expiry batch (adjustment, key
-  // "productId|expiry"), so the Balance column counts the batch, not the product.
+  // Current quantity of each chosen expiry batch (adjustment / write-off,
+  // key "productId|expiry"), so the checks count the batch, not the product.
   const [batchQty, setBatchQty] = useState<Record<string, number>>({});
   const [moreOptions, setMoreOptions] = useState(true);
   const set = (patch: Partial<ReturnType<typeof fresh>>) =>
@@ -245,19 +248,38 @@ export function TransactionForm({
       .slice(0, 8);
   }, [products, search]);
 
+  // A Stock Issue with no To Branch throws goods away; the Laravel backend
+  // needs the expiry batch each line removes so stock leaves the right batch.
+  const batchIssue =
+    kindId === "stock-issue" && !form.toBranch && usesLaravel();
+
+  // The batch a line starts from: an expiry change keeps the old batch here
+  // so the count stays tied to it instead of the whole product.
+  const sourceExpiry = (
+    line: Pick<LineItem, "expiry" | "expiryChanged" | "previousExpiry">,
+  ) =>
+    isAdjust && line.expiryChanged
+      ? (line.previousExpiry ?? "")
+      : (line.expiry ?? "");
+
   function addProduct(id: string, expiry?: string | null) {
     const product = products.find((item) => item.id === id);
     if (!product) return;
     const lineExpiry = expiry ?? "";
-    // Adjustments keep one line per product and batch; other kinds per product.
+    const splitBatches = kind.expiry || batchIssue;
+    // With expiry batches, a product can appear once per batch in one document.
     const sameLine = (line: LineItem) =>
       line.productId === id &&
-      (!isAdjust || (line.expiry ?? "") === lineExpiry);
+      (!splitBatches || sourceExpiry(line) === lineExpiry);
     setItems((old) =>
       old.some(sameLine)
         ? old.map((line) =>
             sameLine(line)
-              ? { ...line, quantity: round(line.quantity + 1) }
+              ? {
+                  ...line,
+                  quantity: round(line.quantity + 1),
+                  ...(batchIssue ? { batchExact: true } : {}),
+                }
               : line,
           )
         : [
@@ -272,7 +294,8 @@ export function TransactionForm({
               quantity: kind.price === "none" ? 0 : 1,
               price:
                 kind.price === "cost" ? productCost(product) : product.price,
-              ...(kind.expiry ? { expiry: lineExpiry } : {}),
+              ...(splitBatches ? { expiry: lineExpiry } : {}),
+              ...(batchIssue ? { batchExact: true } : {}),
               ...(kind.price === "none" ? { type: "addition" as const } : {}),
             },
           ],
@@ -281,17 +304,28 @@ export function TransactionForm({
   }
 
   /**
-   * Adds a product to the form. An adjustment needs the batch to change: when
-   * the warehouse holds more than one expiry for it, ask which one; a single
-   * batch is filled in directly.
+   * Adds a product to the form. An adjustment or write-off needs the batch to
+   * change: when the warehouse holds more than one expiry for it, ask which
+   * one; a single batch is filled in directly.
    */
   function chooseProduct(id: string) {
-    if (!isAdjust) return addProduct(id);
+    if (!isAdjust && !batchIssue) return addProduct(id);
     const product = products.find((item) => item.id === id);
     const warehouse = warehouses.rows.find(
       (row) => String(row.name) === form.warehouse,
     );
-    if (!product || !warehouse) return addProduct(id);
+    if (!product) return;
+    if (!warehouse) {
+      if (batchIssue) {
+        notify(
+          l(["Select a warehouse first.", "សូមជ្រើសរើសឃ្លាំងជាមុនសិន។"]),
+          "error",
+        );
+        return;
+      }
+
+      return addProduct(id);
+    }
     setSearch("");
     fetch(`/api/backend/products/${id}/stock-lots`, { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
@@ -306,14 +340,26 @@ export function TransactionForm({
             expiry: row.expiry ? String(row.expiry) : null,
             quantity: Number(row.quantity ?? 0),
           }))
-          .filter((row) => Math.abs(row.quantity) >= 0.0005)
+          .filter((row) => row.quantity >= 0.0005)
           .sort((a, b) =>
             (a.expiry ?? "9999-12-31").localeCompare(
               b.expiry ?? "9999-12-31",
             ),
           );
+        if (batchIssue && !batches.length) {
+          notify(
+            l([
+              "This product has no stock batch in this warehouse.",
+              "ទំនិញនេះគ្មានបាច់ស្តុកនៅក្នុងឃ្លាំងនេះទេ។",
+            ]),
+            "error",
+          );
+          return;
+        }
         setBatchQty((old) => {
           const next = { ...old };
+          for (const key of Object.keys(next))
+            if (key.startsWith(`${id}|`)) delete next[key];
           for (const batch of batches) {
             next[`${id}|${batch.expiry ?? ""}`] = batch.quantity;
           }
@@ -330,7 +376,19 @@ export function TransactionForm({
         }
         addProduct(id, batches[0]?.expiry);
       })
-      .catch(() => addProduct(id));
+      .catch(() => {
+        if (batchIssue) {
+          notify(
+            l([
+              "Could not load this product's expiry batches.",
+              "មិនអាចទាញបាច់ថ្ងៃផុតកំណត់របស់ទំនិញនេះបានទេ។",
+            ]),
+            "error",
+          );
+          return;
+        }
+        addProduct(id);
+      });
   }
 
   function loadSource(reference: string) {
@@ -432,13 +490,31 @@ export function TransactionForm({
       return;
     }
     if (
-      items.some(
-        (line) =>
+      usesLaravel() &&
+      existing &&
+      (kindId === "stock-receive" ||
+        ((kindId === "stock-issue" || kindId === "adjustment") &&
+          existing.status !== "pending"))
+    ) {
+      notify(
+        l([
+          "Posted stock documents cannot be edited. Create a new correction instead.",
+          "ឯកសារស្តុកដែលបានបញ្ជាក់រួចមិនអាចកែបានទេ។ សូមបង្កើតការកែតម្រូវថ្មីជំនួស។",
+        ]),
+        "error",
+      );
+      return;
+    }
+    if (
+      items.some((line) => {
+        const movesExpiry = kindId === "adjustment" && !!line.expiryChanged;
+        return (
           !Number.isFinite(line.quantity) ||
-          line.quantity <= 0 ||
+          (movesExpiry ? line.quantity < 0 : line.quantity <= 0) ||
           !Number.isFinite(line.price) ||
-          line.price < 0,
-      )
+          line.price < 0
+        );
+      })
     ) {
       notify(
         l([
@@ -451,7 +527,7 @@ export function TransactionForm({
     }
     if (
       kindId === "stock-issue" &&
-      items.some((line) => line.quantity > qoh(line.productId))
+      items.some((line) => line.quantity > qoh(line.productId, line))
     ) {
       notify(
         l([
@@ -548,7 +624,15 @@ export function TransactionForm({
         : kind.payment
           ? Math.round(Math.min(toNumber(form.paid), grandTotal))
           : 0;
-    const record: Omit<Transaction, "id"> = {
+    const selectedCustomer =
+      kind.party === "customer"
+        ? parties.rows.find((row) => String(row.name) === form.party)
+        : undefined;
+    const customerChanged =
+      kind.party === "customer" &&
+      !!existing &&
+      String(existing.customer ?? "") !== form.party;
+    const record: Omit<Transaction, "id"> & Record<string, unknown> = {
       date: new Date(form.date).toISOString(),
       reference: form.reference,
       referenceTo: form.referenceTo || undefined,
@@ -557,7 +641,13 @@ export function TransactionForm({
       ...(kind.toBranch ? { toBranch: form.toBranch || undefined } : {}),
       warehouse: form.warehouse,
       ...(kind.toBranch ? { toWarehouse: form.toWarehouse } : {}),
-      ...(kind.party === "customer" ? { customer: form.party } : {}),
+      ...(kind.party === "customer"
+        ? {
+            customer: form.party,
+            customerId: selectedCustomer ? String(selectedCustomer.id) : "",
+            ...(customerChanged ? { memberCard: "", memberCardId: "" } : {}),
+          }
+        : {}),
       ...(kind.party === "supplier" ||
       (kindId === "stock-receive" && form.party && !form.transferId)
         ? { supplier: form.party }
@@ -566,10 +656,21 @@ export function TransactionForm({
       // detail/print can show Current Stock → Quantity → Balance for good.
       items:
         kindId === "adjustment"
-          ? items.map((line) => ({
-              ...line,
-              currentStock: qoh(line.productId, line),
-            }))
+          ? items.map((line) => {
+              const {
+                expiryChanged: changed,
+                previousExpiry: previous,
+                ...rest
+              } = line;
+              return changed
+                ? {
+                    ...rest,
+                    currentStock: qoh(line.productId, line),
+                    expiryChanged: true,
+                    previousExpiry: previous ?? "",
+                  }
+                : { ...rest, currentStock: qoh(line.productId, line) };
+            })
           : items,
       total,
       orderTax,
@@ -682,14 +783,25 @@ export function TransactionForm({
   }
 
   const priceLabel = kind.price === "cost" ? t.netUnitCost : t.netUnitPrice;
-  // Stock adjustments show the stock now and the stock after saving.
-  const isAdjust = kind.price === "none";
-  const qoh = (productId: string, line?: Pick<LineItem, "expiry" | "currentStock">) => {
-    // An adjustment line for one expiry batch counts that batch only.
-    if (isAdjust && line?.expiry !== undefined) {
-      const known = batchQty[`${productId}|${line.expiry}`];
+  const qoh = (
+    productId: string,
+    line?: Pick<
+      LineItem,
+      | "expiry"
+      | "previousExpiry"
+      | "expiryChanged"
+      | "currentStock"
+      | "batchExact"
+    >,
+  ) => {
+    // An adjustment or write-off line for one expiry batch counts that batch only.
+    if (
+      (isAdjust && line?.expiry !== undefined) ||
+      (batchIssue && line?.batchExact)
+    ) {
+      const known = batchQty[`${productId}|${sourceExpiry(line!)}`];
       if (known !== undefined) return round(known);
-      if (line.currentStock !== undefined) return round(line.currentStock);
+      if (line?.currentStock != null) return round(line.currentStock);
     }
     const product = products.find((item) => item.id === productId);
     const now = product ? stockAt(product, form) : 0;
@@ -868,9 +980,21 @@ export function TransactionForm({
               <NativeSelect
                 className="form-control"
                 value={form.toBranch}
-                onChange={(event) =>
-                  set({ toBranch: event.target.value, toWarehouse: "" })
-                }
+                onChange={async (event) => {
+                  const next = event.target.value;
+                  if (items.length && !form.toBranch !== !next) {
+                    const ok = await confirmAction(
+                      l([
+                        "Thrown-away lines pick expiry batches, while a branch transfer does not. Switching clears the item list. Continue?",
+                        "បន្ទាត់បោះចោលជ្រើសបាច់ថ្ងៃផុតកំណត់ ចំណែកការផ្ទេរទៅសាខាមិនជ្រើសទេ។ ការប្តូរនឹងលុបបញ្ជីទំនិញ។ បន្តទេ?",
+                      ]),
+                    );
+                    if (!ok) return;
+                    setItems([]);
+                    setBatchPicker(null);
+                  }
+                  set({ toBranch: next, toWarehouse: "" });
+                }}
               >
                 <option value="">
                   {l(["No branch: thrown away", "គ្មានសាខា៖ ទំនិញបោះចោល"])}
@@ -1062,7 +1186,9 @@ export function TransactionForm({
                 <th>{t.productCodeName}</th>
                 {isAdjust && <th>{l(["Description", "ពិពណ៌នា"])}</th>}
                 {isAdjust && <th>{l(currentStockLabel)}</th>}
-                {kind.expiry && !isAdjust && <th>{t.expiryDate}</th>}
+                {(kind.expiry || batchIssue) && !isAdjust && (
+                  <th>{t.expiryDate}</th>
+                )}
                 {!isAdjust && (
                   <th>
                     {priceLabel} ({currencySymbol()})
@@ -1093,15 +1219,39 @@ export function TransactionForm({
                       i === index ? { ...item, ...patch } : item,
                     ),
                   );
-                const expiryCell = (
+                const expiryCell = batchIssue ? (
+                  <td className="cell-input">
+                    {line.expiry
+                      ? formatDate(line.expiry)
+                      : l(["No expiry", "គ្មានកាលកំណត់"])}
+                  </td>
+                ) : (
                   <td className="cell-input">
                     <input
                       type="date"
                       aria-label={t.expiryDate}
                       value={line.expiry ?? ""}
-                      onChange={(event) =>
-                        change({ expiry: event.target.value })
-                      }
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        if (!isAdjust) {
+                          change({ expiry: next });
+                          return;
+                        }
+                        const source = sourceExpiry(line);
+                        if (next === source) {
+                          change({
+                            expiry: next,
+                            expiryChanged: false,
+                            previousExpiry: undefined,
+                          });
+                        } else {
+                          change({
+                            expiry: next,
+                            expiryChanged: true,
+                            previousExpiry: source,
+                          });
+                        }
+                      }}
                     />
                   </td>
                 );
@@ -1128,7 +1278,7 @@ export function TransactionForm({
                         <span className="unit">{line.unit}</span>
                       </td>
                     )}
-                    {kind.expiry && !isAdjust && expiryCell}
+                    {(kind.expiry || batchIssue) && !isAdjust && expiryCell}
                     {kind.price !== "none" && (
                       <td className="cell-input">
                         <NumberInput
@@ -1361,10 +1511,17 @@ export function TransactionForm({
           size="sm"
           onClose={() => setBatchPicker(null)}
           title={l(["Choose expiry batch", "ជ្រើសបាច់តាមថ្ងៃផុតកំណត់"])}
-          intro={l([
-            `${batchPicker.title} has more than one expiry batch in this warehouse. Choose the batch this adjustment changes.`,
-            `${batchPicker.title} មានបាច់ថ្ងៃផុតកំណត់ច្រើនជាងមួយក្នុងឃ្លាំងនេះ។ សូមជ្រើសបាច់ដែលត្រូវកែ។`,
-          ])}
+          intro={
+            batchIssue
+              ? l([
+                  `${batchPicker.title} has more than one expiry batch in this warehouse. Choose the batch to remove.`,
+                  `${batchPicker.title} មានបាច់ថ្ងៃផុតកំណត់ច្រើនជាងមួយក្នុងឃ្លាំងនេះ។ សូមជ្រើសបាច់ដែលត្រូវដកចេញ។`,
+                ])
+              : l([
+                  `${batchPicker.title} has more than one expiry batch in this warehouse. Choose the batch this adjustment changes.`,
+                  `${batchPicker.title} មានបាច់ថ្ងៃផុតកំណត់ច្រើនជាងមួយក្នុងឃ្លាំងនេះ។ សូមជ្រើសបាច់ដែលត្រូវកែ។`,
+                ])
+          }
           footer={
             <button
               className="btn btn-default"

@@ -85,8 +85,8 @@ export function ResourcePage({ def }: { def: ResourceDef }) {
     ) {
       notify(
         l([
-          "This record is linked to a completed workflow and cannot be deleted.",
-          "កំណត់ត្រានេះមិនអាចលុបបានទេ ព្រោះមានប្រតិបត្តិការភ្ជាប់។",
+          "This record is still used by other records or has child records, so it cannot be deleted.",
+          "កំណត់ត្រានេះនៅមានទិន្នន័យភ្ជាប់ ឬមានកូន ដូច្នេះមិនអាចលុបបានទេ។",
         ]),
         "error",
       );

@@ -155,11 +155,15 @@ export async function POST(request: Request) {
       { error: "Workspace update too large" },
       { status: 413 },
     );
+  const offline = request.headers.get("x-choronai-offline") === "1";
   try {
     return await relay(
       await apiRequest("frontend/workspace", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(offline ? { "X-Choronai-Offline": "1" } : {}),
+        },
         body: text,
       }),
     );

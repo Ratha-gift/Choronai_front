@@ -6,10 +6,10 @@ import { useLanguage, type Label } from "@/i18n";
 import { logout } from "@/lib/auth";
 import { downloadText } from "@/lib/csv";
 import {
-  flush,
   pendingBackup,
   pendingItems,
   resolveFromServer,
+  skipFailedCommit,
   useSyncStatus,
 } from "@/lib/sync";
 import { notify } from "@/lib/toast";
@@ -44,6 +44,16 @@ function refusal(error: string): Label | null {
 
 /** Our own connection notices, in the reader's language. */
 function connection(error: string): Label | null {
+  if (/reconnecting/i.test(error))
+    return [
+      "Reconnecting to the server. No need to refresh the page.",
+      "កំពុងភ្ជាប់ឡើងវិញ… មិនចាំបាច់ refresh ទេ។",
+    ];
+  if (/working from this device|saved data/i.test(error))
+    return [
+      "Offline. Showing data saved on this device.",
+      "ក្រៅបណ្ដាញ។ បង្ហាញទិន្នន័យដែលបានរក្សាទុកក្នុងឧបករណ៍នេះ។",
+    ];
   if (/server is not answering/i.test(error))
     return [
       "The server is not answering. Changes are kept and sent automatically.",
@@ -54,8 +64,18 @@ function connection(error: string): Label | null {
       "No internet. Changes are saved on this device and sent when the connection returns.",
       "គ្មានអ៊ីនធឺណិត។ ការកែប្រែរក្សាទុកក្នុងឧបករណ៍នេះ ហើយនឹងផ្ញើពេលមានអ៊ីនធឺណិតវិញ។",
     ];
+  if (/loading the other changes will retry/i.test(error))
+    return [
+      "Changes are saved. Loading the other changes will retry automatically.",
+      "ការកែប្រែបានរក្សាទុកហើយ។ ការទាញការកែប្រែផ្សេងទៀតនឹងព្យាយាមម្ដងទៀតដោយស្វ័យប្រវត្តិ។",
+    ];
   return null;
 }
+
+const OFFLINE_FALLBACK: Label = [
+  "Offline. Changes are saved on this device and will retry when online.",
+  "ក្រៅបណ្ដាញ។ ការកែប្រែបានរក្សាទុកក្នុងឧបករណ៍នេះ ហើយនឹងព្យាយាមម្ដងទៀតពេលមានអ៊ីនធឺណិតវិញ។",
+];
 
 const signedOut = (error: string) => /sign in|session expired/i.test(error);
 
@@ -73,12 +93,27 @@ export function SyncStatus() {
   // Let the cashier hide the "waiting for connection" notice; it comes back
   // when the status or the number of pending updates changes.
   const [dismissed, setDismissed] = useState(false);
-  useEffect(() => setDismissed(false), [state.status, state.pending]);
-  if (["idle", "synced"].includes(state.status)) return null;
   const blocked = ["conflict", "error"].includes(state.status);
+  useEffect(() => setDismissed(false), [state.status, state.pending]);
+  useEffect(() => {
+    if (
+      blocked ||
+      dismissed ||
+      ["idle", "synced"].includes(state.status) ||
+      // Stay visible until the reconnect finishes so nobody refreshes by hand.
+      state.status === "reconnecting"
+    )
+      return;
+    const timer = window.setTimeout(() => setDismissed(true), 4500);
+    return () => window.clearTimeout(timer);
+  }, [blocked, dismissed, state.status, state.pending]);
+  if (["idle", "synced"].includes(state.status)) return null;
   if (!blocked && dismissed) return null;
   const expired = state.status === "error" && signedOut(state.error);
-  const reason = blocked ? refusal(state.error) : connection(state.error);
+  const reason = blocked
+    ? refusal(state.error)
+    : connection(state.error) ??
+      (state.status === "offline" ? OFFLINE_FALLBACK : null);
   const waiting = [
     ...new Set(
       pendingItems().flatMap((item) =>
@@ -95,6 +130,44 @@ export function SyncStatus() {
       {waiting.length > 0 && ` · ${waiting.join(", ")}`}
     </span>
   );
+
+  if (!blocked) {
+    const label =
+      state.status === "reconnecting"
+        ? l([
+            "Reconnecting… no need to refresh",
+            "កំពុងភ្ជាប់ឡើងវិញ… មិនចាំបាច់ refresh ទេ",
+          ])
+        : state.status === "offline"
+          ? l(["Offline", "ក្រៅបណ្ដាញ"])
+          : l(["Saving…", "កំពុងរក្សាទុក…"]);
+    return (
+      <div
+        className="sync-notice"
+        role="status"
+        title={reason ? l(reason) : undefined}
+      >
+        <div className="sync-pill">
+          <span className="sync-panel-ico">
+            <Icon name="info" size={13} />
+          </span>
+          <span className="sync-pill-text">
+            {label}
+            {state.pending > 0 &&
+              ` · ${state.pending} ${l(["pending", "រង់ចាំ"])}`}
+          </span>
+          <button
+            type="button"
+            className="sync-pill-close"
+            aria-label={l(["Close", "បិទ"])}
+            onClick={() => setDismissed(true)}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const loadServer = async () => {
     if (
@@ -115,67 +188,57 @@ export function SyncStatus() {
   };
   const download = () =>
     downloadText("choronai-pending.json", pendingBackup());
+  const skipFailed = async () => {
+    if (
+      !(await confirmAction(
+        l([
+          "Skip the failed change and continue syncing the rest? Download a backup first if you may need it. A copy of the skipped change stays in this browser.",
+          "រំលងការកែប្រែដែលបរាជ័យ ហើយបន្ត sync ការកែប្រែផ្សេងទៀត? សូមទាញយកឯកសារបម្រុងទុកជាមុនបើអ្នកប្រហែលជាត្រូវការវា។ ច្បាប់ចម្លងនៃការកែប្រែដែលរំលងនឹងរក្សាទុកក្នុង browser នេះ។",
+        ]),
+      ))
+    )
+      return;
+    try {
+      await skipFailedCommit();
+    } catch (error) {
+      notify(String(error), "error");
+    }
+  };
 
   return (
-    <div className={blocked ? "sync-blocker" : "sync-notice"}>
+    <div className="sync-blocker">
       <div
-        className={`sync-panel ${expired ? "warn" : blocked ? "danger" : "info"}`}
-        role={blocked ? "alertdialog" : "status"}
-        aria-modal={blocked || undefined}
+        className={`sync-panel ${expired ? "warn" : "danger"}`}
+        role="alertdialog"
+        aria-modal="true"
         aria-labelledby="sync-panel-title"
       >
-        {!blocked && (
-          <button
-            type="button"
-            className="sync-close"
-            aria-label={l(["Close", "បិទ"])}
-            onClick={() => setDismissed(true)}
-          >
-            ×
-          </button>
-        )}
         <strong id="sync-panel-title">
           <span className="sync-panel-ico">
-            <Icon name={blocked ? "alert" : "info"} size={15} />
+            <Icon name="alert" size={15} />
           </span>
           {expired
             ? l(["Signed out", "ផុតកំណត់ការចូល"])
-            : blocked
-              ? l(["Change not saved", "ការកែប្រែមិនបានរក្សាទុក"])
-              : l([
-                  "Syncing / waiting for connection",
-                  "កំពុងធ្វើសមកាលកម្ម / រង់ចាំការតភ្ជាប់",
-                ])}
+            : l(["Change not saved", "ការកែប្រែមិនបានរក្សាទុក"])}
         </strong>
-        {blocked ? (
+        {!expired && (
           <>
-            {!expired && (
-              <>
-                <b className="sync-reason">
-                  {reason ? l(reason) : state.error}
-                </b>
-                {reason && <small className="sync-raw">{state.error}</small>}
-              </>
-            )}
-            <p>
-              {expired
-                ? l([
-                    "Sign in again to keep working. The work saved on this device stays.",
-                    "សូមចូលម្ដងទៀតដើម្បីបន្តធ្វើការ។ ការងារដែលរក្សាទុកក្នុងឧបករណ៍នេះនៅដដែល។",
-                  ])
-                : l([
-                    "The server refused this change, so it was not applied. Download a copy first; after loading the server version, do the work again if it is still needed.",
-                    "ម៉ាស៊ីនមេមិនទទួលការកែប្រែនេះទេ ដូច្នេះវាមិនត្រូវបានអនុវត្តទេ។ សូមទាញយកវាទុកជាឯកសារជាមុន រួចទាញយកទិន្នន័យពីម៉ាស៊ីនមេ។ បើនៅត្រូវការ សូមធ្វើការកែប្រែម្ដងទៀត។",
-                  ])}
-            </p>
-            {waitingLine}
-          </>
-        ) : (
-          <>
-            <p>{reason ? l(reason) : state.error}</p>
-            {waitingLine}
+            <b className="sync-reason">{reason ? l(reason) : state.error}</b>
+            {reason && <small className="sync-raw">{state.error}</small>}
           </>
         )}
+        <p>
+          {expired
+            ? l([
+                "Sign in again to keep working. The work saved on this device stays.",
+                "សូមចូលម្ដងទៀតដើម្បីបន្តធ្វើការ។ ការងារដែលរក្សាទុកក្នុងឧបករណ៍នេះនៅដដែល។",
+              ])
+            : l([
+                "The server refused this change, so it was not applied. Download a copy if needed, skip it to continue with the other waiting changes, or load the server version to discard all pending work.",
+                "ម៉ាស៊ីនមេមិនទទួលការកែប្រែនេះទេ ដូច្នេះវាមិនត្រូវបានអនុវត្តទេ។ សូមទាញយកវាទុកជាឯកសារបើចាំបាច់ រំលងវាដើម្បីបន្តការកែប្រែផ្សេងទៀត ឬទាញយកទិន្នន័យពីម៉ាស៊ីនមេដើម្បីបោះបង់ការងាររង់ចាំទាំងអស់។",
+              ])}
+        </p>
+        {waitingLine}
         <div className="button-row">
           {expired ? (
             <>
@@ -192,25 +255,23 @@ export function SyncStatus() {
                 {l(["Download pending work", "ទាញយកការងាររង់ចាំ"])}
               </button>
             </>
-          ) : blocked ? (
+          ) : (
             <>
               <button className="btn btn-primary" onClick={download}>
                 {l(["Download pending work", "ទាញយកការងាររង់ចាំ"])}
               </button>
               <button
                 className="btn btn-default"
+                disabled={state.pending === 0}
+                onClick={() => void skipFailed()}
+              >
+                {l(["Skip failed change", "រំលងការកែប្រែដែលបរាជ័យ"])}
+              </button>
+              <button
+                className="btn btn-default"
                 onClick={() => void loadServer()}
               >
                 {l(["Load server version", "ទាញយកពីម៉ាស៊ីនមេ"])}
-              </button>
-            </>
-          ) : (
-            <>
-              <button className="btn btn-default" onClick={download}>
-                {l(["Download pending work", "ទាញយកការងាររង់ចាំ"])}
-              </button>
-              <button className="btn btn-primary" onClick={() => void flush()}>
-                {l(["Retry", "ព្យាយាមម្ដងទៀត"])}
               </button>
             </>
           )}

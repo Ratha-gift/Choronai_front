@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Icon } from "@/components/icons";
 import { LanguageMenu } from "@/components/layout/language-menu";
@@ -7,9 +8,20 @@ import { useSettings } from "@/features/settings/store";
 import { useLanguage, type Label } from "@/i18n";
 import { login, useSession, type LoginResult } from "@/lib/auth";
 import { LOGO_KEY, NO_LOGO } from "@/features/settings/change-logo";
+import { useSyncStatus } from "@/lib/sync";
 import { useHydrated, useStored } from "@/lib/store";
+import { useOnline } from "@/lib/use-online";
 
 const DEFAULT_LOGO = "/brand/choronai-logo.png";
+
+// Loaded only when a signed-in user is offline, so the login page stays light.
+const OfflinePos = dynamic(
+  () =>
+    import("@/components/layout/offline-pos-redirect").then(
+      (module) => module.OfflinePosRedirect,
+    ),
+  { ssr: false },
+);
 
 /** Only same-site paths, so ?next= cannot send people elsewhere. */
 const safeNext = (value: string | null) =>
@@ -53,12 +65,28 @@ export function LoginScreen() {
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState<Exclude<LoginResult, "ok"> | null>(null);
   const [busy, setBusy] = useState(false);
+  const online = useOnline();
+  const { status } = useSyncStatus();
+  const offline =
+    !online ||
+    status === "offline" ||
+    (typeof navigator !== "undefined" && navigator.onLine === false);
+  const [offlinePos, setOfflinePos] = useState(false);
   const siteName = String(system.siteName || "CHORONAI");
+
+  // Offline, only the POS keeps working: show it in this tab without a route fetch.
+  if (hydrated && session && offline && !offlinePos) setOfflinePos(true);
 
   // Already signed in (or just signed in): go to the requested page.
   useEffect(() => {
-    if (hydrated && session) router.replace(next);
-  }, [hydrated, session, next, router]);
+    if (hydrated && session && !offlinePos) router.replace(next);
+  }, [hydrated, session, offlinePos, next, router]);
+
+  // Warm the offline hand-over chunk while online so it is ready if the link drops.
+  useEffect(() => {
+    if (hydrated && session && !offline)
+      void import("@/components/layout/offline-pos-redirect");
+  }, [hydrated, session, offline]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -77,7 +105,8 @@ export function LoginScreen() {
   }
 
   return (
-    <div className="login-page">
+    <>
+      <div className="login-page">
       <div className="login-top">
         <LanguageMenu />
       </div>
@@ -173,6 +202,8 @@ export function LoginScreen() {
         © {new Date().getFullYear()} {siteName}.{" "}
         {l(["All rights reserved.", "រក្សាសិទ្ធិគ្រប់យ៉ាង។"])}
       </p>
-    </div>
+      </div>
+      {offlinePos && session && <OfflinePos />}
+    </>
   );
 }

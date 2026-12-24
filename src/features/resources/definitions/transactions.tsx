@@ -482,6 +482,8 @@ export const transactionResources: ResourceDef[] = [
     id: "inventory/stock-receive",
     collection: "stockReceives",
     canDelete: (row) => !row.transferId,
+    // Laravel posts a receive immediately, so it cannot be edited or deleted.
+    canManageRow: () => !usesLaravel(),
     title: [
       "Stock Receive (All Branches) (All Warehouses)",
       "ទទួលស្តុក (គ្រប់សាខា) (គ្រប់ឃ្លាំង)",
@@ -514,6 +516,8 @@ export const transactionResources: ResourceDef[] = [
       !getRows("stockReceives").some(
         (receipt) => receipt.transferId === row.id,
       ),
+    // After dispatch/accept/reject Laravel keeps the issue immutable.
+    canManageRow: (row) => !usesLaravel() || row.status === "pending",
     menuItems: (row, { navigate, l, branchNames }) =>
       row.status === "pending"
         ? // A transfer (it has a destination branch) is accepted by the
@@ -584,6 +588,8 @@ export const transactionResources: ResourceDef[] = [
     collection: "adjustments",
     canDelete: (row) =>
       row.status !== "approved" || canPerform("stock.approve"),
+    // Only a pending adjustment is still editable/deletable on the server.
+    canManageRow: (row) => !usesLaravel() || row.status === "pending",
     title: [
       "Stock Adjustment (All Branches) (All Warehouses)",
       "កែតម្រូវស្តុក (គ្រប់សាខា) (គ្រប់ឃ្លាំង)",

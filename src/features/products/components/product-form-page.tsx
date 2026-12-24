@@ -139,6 +139,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
   // the user change the price of an existing product.
   const { can } = usePermissions();
   const showCost = can("products.cost");
+  const canOpenStock = can("stock.add") && can("stock.approve");
   const existing = productId
     ? products.find((product) => product.id === productId)
     : undefined;
@@ -832,7 +833,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                       {productUnit(existing)}
                     </div>
                   </Field>
-                ) : (
+                ) : canOpenStock ? (
                   <Field
                     label={t.openingStock}
                     hint={l([
@@ -851,7 +852,7 @@ export function ProductFormPage({ productId }: { productId?: string }) {
                       }
                     />
                   </Field>
-                )}
+                ) : null}
               </>
             )}
 

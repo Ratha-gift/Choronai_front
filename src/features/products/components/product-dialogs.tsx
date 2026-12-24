@@ -9,6 +9,7 @@ import { useLanguage } from "@/i18n";
 import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import { openProductDialog, useProductDialog } from "../actions";
 import { categoryLabel } from "../labels";
+import { rememberProductsScroll } from "../list-scroll";
 import {
   balancesOf,
   productCost,
@@ -377,6 +378,7 @@ function ProductDetails({
           className="btn btn-warning"
           onClick={() => {
             onClose();
+            rememberProductsScroll();
             router.push(`/inventory/products/edit/${product.id}`);
           }}
         >

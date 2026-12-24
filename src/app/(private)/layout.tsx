@@ -1,4 +1,5 @@
 import { AuthGate } from "@/components/layout/auth-gate";
+import { OfflinePosRedirect } from "@/components/layout/offline-pos-redirect";
 
 /**
  * Private pages: everything in this group needs a signed-in user.
@@ -10,5 +11,10 @@ export default function PrivateLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <AuthGate>{children}</AuthGate>;
+  return (
+    <AuthGate>
+      <OfflinePosRedirect />
+      {children}
+    </AuthGate>
+  );
 }

@@ -16,6 +16,12 @@ export type LineItem = {
     value: number;
   };
   expiry?: string;
+  /** Stock issue write-off: this line removes one specific expiry batch. */
+  batchExact?: boolean;
+  /** Stock adjustments: this line moves a batch to a new expiry date. */
+  expiryChanged?: boolean;
+  /** Stock adjustments: the batch's expiry before the change ("" = no expiry). */
+  previousExpiry?: string | null;
   /** Sales: the expiry batches this line took (the shortest expiry leaves first). */
   expiries?: { expiry: string | null; quantity: number }[];
   /** Quantity adjustments only. */
@@ -62,6 +68,8 @@ export type Transaction = Row & {
   shipping: number;
   /** Sale returns: fee kept from the refund. */
   surcharge?: number;
+  /** Sale returns: how the money was given back (Cash, QR, Card, Bank transfer). */
+  refundMethod?: string;
   grandTotal: number;
   /** Cash goes by the 100 ៛ note: what the customer was charged and given back. */
   totalBeforeRounding?: number;

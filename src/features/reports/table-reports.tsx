@@ -687,10 +687,12 @@ function useReasonColumn(): Column<Row> {
  * with what they cost. Pending adjustments are listed but not yet counted.
  */
 export function WasteReport() {
+  const { l } = useLanguage();
   const { adjustments, products } = useReportData();
   const reasonColumn = useReasonColumn();
   const costOf = new Map(products.map((p) => [p.id, productCost(p)]));
   const { branchNames } = usePermissions();
+  const noExpiry = l(["No expiry", "គ្មានកាលកំណត់"]);
   // Stock Issues with no To Branch: the goods were thrown away. Pending ones
   // are listed too (useReportData only has those that moved stock).
   const thrown = useCollection<Transaction>("stockIssues")
@@ -711,6 +713,7 @@ export function WasteReport() {
           warehouse: record.warehouse ?? "",
           code: line.code,
           name: line.name,
+          expiry: line.expiry || (line.batchExact ? noExpiry : ""),
           reason: "thrown",
           description: record.note ?? "",
           quantity: line.quantity,
@@ -743,6 +746,7 @@ export function WasteReport() {
           warehouse: record.warehouse ?? "",
           code: line.code,
           name: line.name,
+          expiry: line.expiry || (line.batchExact ? noExpiry : ""),
           reason: line.reason ?? "",
           description: line.description ?? "",
           quantity: line.quantity,
@@ -777,6 +781,7 @@ export function WasteReport() {
         c("warehouse", "Warehouse", "ឃ្លាំង", undefined, { filter: "chips" }),
         c("code", "Product Code", "កូដមុខទំនិញ"),
         c("name", "Product Name", "ឈ្មោះមុខទំនិញ"),
+        c("expiry", "Expiry Date", "ថ្ងៃផុតកំណត់", "date"),
         reasonColumn,
         c("description", "Description", "ពិពណ៌នា"),
         c("quantity", "Quantity", "បរិមាណ", "qty", { unit, total: true }),

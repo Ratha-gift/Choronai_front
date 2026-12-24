@@ -1,6 +1,6 @@
 "use client";
 import { NativeSelect } from "./select";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLanguage, type Label } from "@/i18n";
 import { formatDate, formatMoney, formatNumber, toNumber } from "@/lib/format";
 
@@ -57,6 +57,17 @@ const PAGE_SIZES = [10, 25, 50, 100];
 // the paging maths (start = (page - 1) * size, slice(start, start + size))
 // stay valid — Infinity would make 0 * size NaN.
 const ALL_ROWS = Number.MAX_SAFE_INTEGER;
+
+type TableViewState = {
+  pageSize: number;
+  page: number;
+  query: string;
+  filters: Filters;
+  sort?: { key: string; desc?: boolean };
+};
+// Remembers a list's table controls while its edit form is open and the
+// component is unmounted, so returning lands on the same rows.
+const viewStates = new Map<string, TableViewState>();
 
 /** 1 … 4 5 6 … 20 style page list. */
 function pageItems(current: number, pages: number): (number | "gap")[] {
@@ -142,6 +153,7 @@ export function DataTable<T extends { id: string }>({
   periodFilter,
   periodOpen = true,
   footerSummary,
+  viewKey,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -173,14 +185,19 @@ export function DataTable<T extends { id: string }>({
   periodOpen?: boolean;
   /** Extra count/summary shown in the footer, from the filtered rows. */
   footerSummary?: (rows: T[]) => ReactNode;
+  /** Keeps page size, page, search, filters and sort across a detail edit. */
+  viewKey?: string;
 }) {
   const { l, t } = useLanguage();
-  const [pageSize, setPageSize] = useState(footer === "filters" ? 10 : 25);
+  const savedView = viewKey ? viewStates.get(viewKey) : undefined;
+  const [pageSize, setPageSize] = useState(
+    savedView?.pageSize ?? (footer === "filters" ? 10 : 25),
+  );
   const [goTo, setGoTo] = useState("");
-  const [page, setPage] = useState(1);
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<Filters>({});
-  const [sort, setSort] = useState(initialSort);
+  const [page, setPage] = useState(savedView?.page ?? 1);
+  const [query, setQuery] = useState(savedView?.query ?? "");
+  const [filters, setFilters] = useState<Filters>(savedView?.filters ?? {});
+  const [sort, setSort] = useState(savedView?.sort ?? initialSort);
   // Whole of today by default; the inputs carry the hour and minute too.
   const startOfToday = `${localDay()}T00:00`;
   const endOfToday = `${localDay()}T23:59`;
@@ -193,8 +210,25 @@ export function DataTable<T extends { id: string }>({
   const [ownSelection, setOwnSelection] = useState<string[]>([]);
   const selection = selected ?? ownSelection;
   const setSelection = onSelectedChange ?? setOwnSelection;
+  const previousView = useRef({ query, filters, pageSize, period });
 
-  useEffect(() => setPage(1), [query, filters, pageSize, period]);
+  useEffect(() => {
+    if (!viewKey) return;
+    viewStates.set(viewKey, { pageSize, page, query, filters, sort });
+  }, [viewKey, pageSize, page, query, filters, sort]);
+
+  useEffect(() => {
+    const previous = previousView.current;
+    if (
+      previous.query === query &&
+      previous.filters === filters &&
+      previous.pageSize === pageSize &&
+      previous.period === period
+    )
+      return;
+    previousView.current = { query, filters, pageSize, period };
+    setPage(1);
+  }, [query, filters, pageSize, period]);
 
   const filtered = useMemo(() => {
     const term = query.toLowerCase().trim();

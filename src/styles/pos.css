@@ -1,3 +1,14 @@
+/* Offline hand-over: the POS replaces whatever page was open. */
+.offline-pos {
+  position: fixed;
+  inset: 0;
+  z-index: 800;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: #eef3fb;
+}
+
 /* Full-screen point of sale in the store's brand colours (logo blue and
    white). 50/50 split workspace: products + weight keypad on the left half
    (side by side), order & checkout on the right half. */

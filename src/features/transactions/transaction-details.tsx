@@ -16,6 +16,12 @@ export function TransactionDetails({ row }: { row: Row }) {
   // Stock adjustments: the typed count is the stock kept (no addition), shown
   // as Current → Quantity → Balance with an Over Stock / Loss Stock status.
   const isAdjustment = record.items.some((line) => line.type);
+  const showExpiry = record.items.some(
+    (line) => line.batchExact || !!line.expiry,
+  );
+  const hasType = record.items.some((line) => line.type);
+  const detailColumns =
+    5 + (hasType ? 1 : 0) + (showExpiry ? 1 : 0);
   const signedDelta = (line: LineItem) =>
     line.type === "subtraction" ? -line.quantity : line.quantity;
   const netBalance = record.items.reduce(
@@ -122,6 +128,18 @@ export function TransactionDetails({ row }: { row: Row }) {
                     {line.description && (
                       <small className="line-note">{line.description}</small>
                     )}
+                    {line.expiryChanged && (
+                      <small className="line-note">
+                        {l(["Expiry", "ថ្ងៃផុតកំណត់"])}:{" "}
+                        {line.previousExpiry
+                          ? formatDate(line.previousExpiry)
+                          : l(["No expiry", "គ្មានកាលកំណត់"])}{" "}
+                        →{" "}
+                        {line.expiry
+                          ? formatDate(line.expiry)
+                          : l(["No expiry", "គ្មានកាលកំណត់"])}
+                      </small>
+                    )}
                   </td>
                   <td className="align-right">
                     {before !== undefined ? formatNumber(counted, 3) : "—"}{" "}
@@ -149,7 +167,8 @@ export function TransactionDetails({ row }: { row: Row }) {
             <tr>
               <th>#</th>
               <th>{t.productCodeName}</th>
-              {record.items.some((line) => line.type) && <th>{t.type}</th>}
+              {hasType && <th>{t.type}</th>}
+              {showExpiry && <th>{t.expiryDate}</th>}
               <th>{t.quantity}</th>
               {priced && <th>{t.unitPriceShort}</th>}
               {priced && <th>{t.subtotal}</th>}
@@ -178,6 +197,15 @@ export function TransactionDetails({ row }: { row: Row }) {
                 {line.type && (
                   <td className="align-center">
                     <StatusLabel status={line.type} />
+                  </td>
+                )}
+                {showExpiry && (
+                  <td>
+                    {line.expiry
+                      ? formatDate(line.expiry)
+                      : line.batchExact
+                        ? l(["No expiry", "គ្មានកាលកំណត់"])
+                        : "—"}
                   </td>
                 )}
                 <td className="align-right">
@@ -220,7 +248,7 @@ export function TransactionDetails({ row }: { row: Row }) {
                 )
                 .map(([label, value]) => (
                   <tr key={label}>
-                    <td colSpan={4} className="align-right">
+                    <td colSpan={Math.max(4, detailColumns - 1)} className="align-right">
                       {label}
                     </td>
                     <td className="align-right">

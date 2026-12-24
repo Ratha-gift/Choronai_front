@@ -13,6 +13,42 @@ import {
 } from "@/features/settings/branch-tree";
 import type { Row } from "@/data/types";
 
+/** Branch ids a branch-limited manager may assign users to (null = all). */
+function managerBranchScopeIds(): string[] | null {
+  const branches = getRows("branches");
+  const me = getRows("users").find(
+    (row) => String(row.username ?? "") === currentUsername(),
+  );
+  if (!me) return null;
+  const group = getRows("userGroups").find(
+    (row) =>
+      row.id === me.groupId ||
+      String(row.description ?? "") === String(me.group ?? "") ||
+      String(row.name ?? "") === String(me.group ?? ""),
+  );
+  if (String(group?.name ?? me.group ?? "").toLowerCase() === "owner")
+    return null;
+  const saved = readStored<GroupPermissionMap>(PERMISSIONS_KEY, {});
+  const permissions = group ? (saved[String(group.id)] ?? {}) : {};
+  if (permissions["branches.all"]) return null;
+  const ticks = Object.entries(permissions)
+    .filter(
+      ([key, on]) =>
+        on && key.startsWith("branches.") && key !== "branches.all",
+    )
+    .map(([key]) => key.slice("branches.".length));
+  if (ticks.length) return sellingBranchIds(ticks, branches);
+  const ownBranch = String(me.branch ?? "")
+    .trim()
+    .toLowerCase();
+  if (!ownBranch) return null;
+  const own = branches.find(
+    (row) =>
+      String(row.name ?? "").trim().toLowerCase() === ownBranch,
+  );
+  return own ? sellingBranchIds([String(own.id)], branches) : [];
+}
+
 const USER_ERRORS: Record<UserError, Label> = {
   usernameTaken: [
     "This username is already used",
@@ -28,8 +64,7 @@ const USER_ERRORS: Record<UserError, Label> = {
   ],
 };
 
-const USER_SAVE_ERRORS = {
-  forbidden: [
+const USER_SAVE_ERRORS = {  forbidden: [
     "You do not have permission to change this account.",
     "អ្នកគ្មានសិទ្ធិកែគណនីនេះទេ។",
   ],
@@ -357,13 +392,18 @@ export const recordResources: ResourceDef[] = [
           field: "name",
           filter: (row, values) => {
             if (isSellingBranch(row) === false) return false;
+            const managerScope = managerBranchScopeIds();
+            if (managerScope !== null && !managerScope.includes(String(row.id)))
+              return false;
             const group = getRows("userGroups").find(
               (candidate) =>
                 String(candidate.description ?? "") === String(values.group ?? ""),
             );
             if (!group) return true;
             const saved = readStored<GroupPermissionMap>(PERMISSIONS_KEY, {});
-            const ticks = Object.entries(saved[String(group.id)] ?? {})
+            const permissions = saved[String(group.id)] ?? {};
+            if (permissions["branches.all"]) return true;
+            const ticks = Object.entries(permissions)
               .filter(
                 ([key, on]) =>
                   on && key.startsWith("branches.") && key !== "branches.all",

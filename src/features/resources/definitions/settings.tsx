@@ -1,6 +1,7 @@
 import { getRows, useCollection } from "@/data/collections";
 import type { Row } from "@/data/types";
 import { PriceGroupPrices } from "@/features/products/components/price-group-prices";
+import { getProducts } from "@/features/products/store";
 import { AreaCatalogPanel, catalogFor } from "@/features/settings/area-catalog-panel";
 import {
   PARENT_KIND,
@@ -178,6 +179,29 @@ const settings = (
   },
 ): ResourceDef => ({ rowActions: "icons", ...def });
 
+const text = (value: unknown) => String(value ?? "").trim();
+
+/** Mirrors CrudController::priceGroupInUse so a refused delete never leaves a pending change. */
+function priceGroupInUse(name: string): boolean {
+  const wanted = text(name);
+  if (!wanted) return false;
+  if (getRows("warehouses").some((row) => text(row.priceGroup) === wanted))
+    return true;
+  if (getRows("customers").some((row) => text(row.priceGroup) === wanted))
+    return true;
+  if (
+    getRows("areaCatalogs").some(
+      (row) => text(row.priceGroup ?? row.price_group) === wanted,
+    )
+  )
+    return true;
+  return getProducts().some(
+    (product) =>
+      (product.prices ?? []).some((row) => row.group === wanted) ||
+      product.promotion?.group === wanted,
+  );
+}
+
 export const settingResources: ResourceDef[] = [
   settings({
     id: "settings/organization",
@@ -244,6 +268,10 @@ export const settingResources: ResourceDef[] = [
     orderRows: treeOrder,
     indentOf: (row, all) =>
       depthOf(row, new Map(all.map((item) => [String(item.id), item]))),
+    canDelete: (row) =>
+      !getRows("branches").some(
+        (item) => String(item.parentId ?? "") === String(row.id),
+      ),
     fields: [
       required("kind", "Kind", "ប្រភេទកម្រិត", {
         type: "select",
@@ -315,6 +343,21 @@ export const settingResources: ResourceDef[] = [
           ],
         };
       }
+      const name = String(values.name ?? "").trim();
+      const duplicateName = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          name !== "" &&
+          String(row.name ?? "").trim().toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicateName) {
+        return {
+          error: [
+            `The name ${name} is already used. Use a different name.`,
+            `ឈ្មោះ ${name} មានប្រើរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
       const parentId =
         kind === "company" ? "" : String(values.parentId ?? "").trim();
       const expected = PARENT_KIND[kind];
@@ -361,6 +404,23 @@ export const settingResources: ResourceDef[] = [
     noun: ["Shop Branch", "សាខា (ហាង)"],
     icon: "chart",
     filterRows: isSellingBranch,
+    canDelete: (row) => {
+      const name = String(row.name ?? "").trim().toLowerCase();
+      return (
+        !getRows("branches").some(
+          (item) => String(item.parentId ?? "") === String(row.id),
+        ) &&
+        !getRows("warehouses").some(
+          (item) =>
+            String(item.branchId ?? item.branch_id ?? "") === String(row.id) ||
+            (String(item.name ?? "") !== "" &&
+              String(item.name ?? "") === String(row.warehouse ?? "")),
+        ) &&
+        !getRows("users").some(
+          (item) => String(item.branch ?? "").trim().toLowerCase() === name,
+        )
+      );
+    },
     columns: [
       col("nameKm", "Branch Name (Khmer)", "ឈ្មោះសាខា (ខ្មែរ)", undefined, {
         filter: false,
@@ -423,6 +483,21 @@ export const settingResources: ResourceDef[] = [
     prepare: (values, existing) => {
       const kind = "branch";
       const rows = getRows("branches");
+      const name = String(values.name ?? "").trim();
+      const duplicateName = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          name !== "" &&
+          String(row.name ?? "").trim().toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicateName) {
+        return {
+          error: [
+            `The name ${name} is already used. Use a different name.`,
+            `ឈ្មោះ ${name} មានប្រើរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
       const parentId = String(values.parentId ?? "").trim();
       if (parentId) {
         const parent = rows.find((row) => String(row.id) === parentId);
@@ -539,6 +614,29 @@ export const settingResources: ResourceDef[] = [
       field("email", "Email", "អ៊ីមែល", { type: "email" }),
       field("address", "Address", "អាសយដ្ឋាន", { full: true }),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("warehouses");
+      const code = String(values.code ?? "").trim();
+      if (!code) {
+        return {
+          error: ["Enter a warehouse code.", "សូមបញ្ចូលកូដឃ្លាំង។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          String(row.code ?? "").trim().toLowerCase() === code.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Warehouse code ${code} already exists. Use a different code.`,
+            `កូដឃ្លាំង ${code} មានប្រើរួចហើយ។ សូមប្រើកូដផ្សេង។`,
+          ],
+        };
+      }
+      return { values: { ...values, code } };
+    },
   }),
   settings({
     id: "settings/categories",
@@ -548,6 +646,14 @@ export const settingResources: ResourceDef[] = [
     icon: "folder",
     rowActions: "menu",
     initialSort: { key: "name" },
+    canDelete: (row) => {
+      const name = String(row.name ?? "").trim().toLowerCase();
+      return !getRows("categories").some(
+        (item) =>
+          String(item.id) !== String(row.id) &&
+          String(item.parent ?? "").trim().toLowerCase() === name,
+      );
+    },
     columns: [
       col("code", "Category Code", "កូដប្រភេទ"),
       col("name", "Category Name", "ឈ្មោះប្រភេទ"),
@@ -561,6 +667,75 @@ export const settingResources: ResourceDef[] = [
         collection: { name: "categories", field: "name" },
       }),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("categories");
+      const code = String(values.code ?? "").trim();
+      const name = String(values.name ?? "").trim();
+      const parent = String(values.parent ?? "").trim();
+      if (!code) {
+        return {
+          error: ["Enter a category code.", "សូមបញ្ចូលកូដប្រភេទ។"],
+        };
+      }
+      if (!name) {
+        return {
+          error: ["Enter a category name.", "សូមបញ្ចូលឈ្មោះប្រភេទ។"],
+        };
+      }
+      const duplicateCode = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          String(row.code ?? "").trim().toLowerCase() === code.toLowerCase(),
+      );
+      if (duplicateCode) {
+        return {
+          error: [
+            `Category code ${code} already exists. Use a different code.`,
+            `កូដប្រភេទ ${code} មានប្រើរួចហើយ។ សូមប្រើកូដផ្សេង។`,
+          ],
+        };
+      }
+      const duplicateName = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          String(row.name ?? "").trim().toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicateName) {
+        return {
+          error: [
+            `Category name ${name} already exists. Use a different name.`,
+            `ឈ្មោះប្រភេទ ${name} មានរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
+      if (parent) {
+        const newName = name.toLowerCase();
+        const oldName = existing
+          ? String(existing.name ?? "").trim().toLowerCase()
+          : "";
+        let current = parent;
+        const seen = new Set<string>();
+        while (current) {
+          const key = current.toLowerCase();
+          if (key === newName || (oldName && key === oldName)) {
+            return {
+              error: [
+                "A category cannot be placed under itself or its own subcategory.",
+                "មិនអាចដាក់ប្រភេទនេះនៅក្រោមខ្លួនឯង ឬប្រភេទរងរបស់វាបានទេ។",
+              ],
+            };
+          }
+          if (seen.has(key)) break;
+          seen.add(key);
+          const parentRow = rows.find(
+            (row) =>
+              String(row.name ?? "").trim().toLowerCase() === key,
+          );
+          current = parentRow ? String(parentRow.parent ?? "").trim() : "";
+        }
+      }
+      return { values: { ...values, code, name, parent } };
+    },
   }),
   settings({
     id: "settings/units",
@@ -592,6 +767,35 @@ export const settingResources: ResourceDef[] = [
       }),
       field("value", "Operation Value", "តម្លៃប្រមាណវិធី", { type: "number" }),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("units");
+      const code = text(values.code);
+      const name = text(values.name);
+      if (!code) {
+        return {
+          error: ["Enter a unit code.", "សូមបញ្ចូលកូដឯកតា។"],
+        };
+      }
+      if (!name) {
+        return {
+          error: ["Enter a unit name.", "សូមបញ្ចូលឈ្មោះឯកតា។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.code).toLowerCase() === code.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Unit code ${code} already exists. Use a different code.`,
+            `កូដឯកតា ${code} មានប្រើរួចហើយ។ សូមប្រើកូដផ្សេង។`,
+          ],
+        };
+      }
+      return { values: { ...values, code, name } };
+    },
   }),
   settings({
     id: "settings/brands",
@@ -604,6 +808,35 @@ export const settingResources: ResourceDef[] = [
       required("code", "Code", "កូដ"),
       required("name", "Name", "ឈ្មោះ"),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("brands");
+      const code = text(values.code);
+      const name = text(values.name);
+      if (!code) {
+        return {
+          error: ["Enter a brand code.", "សូមបញ្ចូលកូដម៉ាក។"],
+        };
+      }
+      if (!name) {
+        return {
+          error: ["Enter a brand name.", "សូមបញ្ចូលឈ្មោះម៉ាក។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.name).toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Brand name ${name} already exists. Use a different name.`,
+            `ឈ្មោះម៉ាក ${name} មានរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
+      return { values: { ...values, code, name } };
+    },
   }),
   settings({
     id: "settings/customer-groups",
@@ -622,6 +855,38 @@ export const settingResources: ResourceDef[] = [
         default: 0,
       }),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("customerGroups");
+      const name = text(values.name);
+      if (!name) {
+        return {
+          error: ["Enter a customer group name.", "សូមបញ្ចូលឈ្មោះក្រុមអតិថិជន។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.name).toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Customer group ${name} already exists. Use a different name.`,
+            `ក្រុមអតិថិជន ${name} មានរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
+      const percentage = Number(values.percentage);
+      if (!Number.isFinite(percentage)) {
+        return {
+          error: [
+            "Enter a percentage as a number.",
+            "សូមបញ្ចូលភាគរយជាលេខ។",
+          ],
+        };
+      }
+      return { values: { ...values, name, percentage } };
+    },
   }),
   settings({
     id: "settings/price-groups",
@@ -638,6 +903,42 @@ export const settingResources: ResourceDef[] = [
     // Area catalogs own their price group; edit those from Organization.
     canManageRow: (row) =>
       !isAreaPriceGroup(String(row.name ?? ""), getRows("areaCatalogs")),
+    canDelete: (row) => !priceGroupInUse(String(row.name ?? "")),
+    prepare: (values, existing) => {
+      const rows = getRows("priceGroups");
+      const name = text(values.name);
+      if (!name) {
+        return {
+          error: ["Enter a price group name.", "សូមបញ្ចូលឈ្មោះក្រុមតម្លៃ។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.name).toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Price group ${name} already exists. Use a different name.`,
+            `ក្រុមតម្លៃ ${name} មានរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
+      if (
+        existing &&
+        name !== text(existing.name) &&
+        priceGroupInUse(text(existing.name))
+      ) {
+        return {
+          error: [
+            "This price group is still used by products, warehouses, customers, prices or area catalogs, so it cannot be renamed. Create a new group instead.",
+            "ក្រុមតម្លៃនេះនៅក្នុងការប្រើប្រាស់ដោយទំនិញ ឃ្លាំង អតិថិជន តម្លៃ ឬកាតាឡុកតំបន់ ដូច្នេះមិនអាចប្ដូរឈ្មោះបានទេ។ សូមបង្កើតក្រុមថ្មីជំនួសវិញ។",
+          ],
+        };
+      }
+      return { values: { ...values, name } };
+    },
     // Prices are set here for every product at once, not one product at a time.
     detailsLabel: ["Set prices", "កំណត់តម្លៃ"],
     detailsTitle: (row, l) =>
@@ -673,6 +974,52 @@ export const settingResources: ResourceDef[] = [
       }),
       field("discount", "Discount", "បញ្ចុះតម្លៃ", { default: "0 Percentage" }),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("paymentTerms");
+      const description = text(values.description);
+      if (!description) {
+        return {
+          error: [
+            "Enter a payment term description.",
+            "សូមបញ្ចូលការពិពណ៌នាលក្ខខណ្ឌទូទាត់។",
+          ],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.description).toLowerCase() === description.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Payment term ${description} already exists. Use a different description.`,
+            `លក្ខខណ្ឌទូទាត់ ${description} មានរួចហើយ។ សូមប្រើការពិពណ៌នាផ្សេង។`,
+          ],
+        };
+      }
+      const dueDays = Number(values.dueDays ?? 0);
+      const dueDayDiscount = Number(values.dueDayDiscount ?? 0);
+      if (!Number.isInteger(dueDays) || dueDays < 0) {
+        return {
+          error: [
+            "Due day must be a whole number, 0 or more.",
+            "ថ្ងៃកំណត់ត្រូវតែជាចំនួនគត់ ចាប់ពី ០ ឡើងទៅ។",
+          ],
+        };
+      }
+      if (!Number.isInteger(dueDayDiscount) || dueDayDiscount < 0) {
+        return {
+          error: [
+            "Due day discount must be a whole number, 0 or more.",
+            "ថ្ងៃបញ្ចុះតម្លៃត្រូវតែជាចំនួនគត់ ចាប់ពី ០ ឡើងទៅ។",
+          ],
+        };
+      }
+      return {
+        values: { ...values, description, dueDays, dueDayDiscount },
+      };
+    },
   }),
   settings({
     id: "settings/currencies",
@@ -697,6 +1044,44 @@ export const settingResources: ResourceDef[] = [
         { type: "number" },
       ),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("currencies");
+      const code = text(values.code);
+      const name = text(values.name);
+      if (!code) {
+        return {
+          error: ["Enter a currency code.", "សូមបញ្ចូលកូដរូបិយប័ណ្ណ។"],
+        };
+      }
+      if (!name) {
+        return {
+          error: ["Enter a currency name.", "សូមបញ្ចូលឈ្មោះរូបិយប័ណ្ណ។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.code).toLowerCase() === code.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Currency code ${code} already exists. Use a different code.`,
+            `កូដរូបិយប័ណ្ណ ${code} មានប្រើរួចហើយ។ សូមប្រើកូដផ្សេង។`,
+          ],
+        };
+      }
+      const rate = Number(values.rate);
+      if (!Number.isFinite(rate) || rate <= 0) {
+        return {
+          error: [
+            "Exchange rate must be greater than 0.",
+            "អត្រាប្ដូរប្រាក់ត្រូវតែធំជាង ០។",
+          ],
+        };
+      }
+      return { values: { ...values, code, name, rate } };
+    },
   }),
   settings({
     id: "settings/tax-rates",
@@ -722,6 +1107,50 @@ export const settingResources: ResourceDef[] = [
         ],
       }),
     ],
+    prepare: (values, existing) => {
+      const rows = getRows("taxRates");
+      const name = text(values.name);
+      const code = text(values.code);
+      if (!name) {
+        return {
+          error: ["Enter a tax rate name.", "សូមបញ្ចូលឈ្មោះអត្រាពន្ធ។"],
+        };
+      }
+      if (!code) {
+        return {
+          error: ["Enter a tax rate code.", "សូមបញ្ចូលកូដអត្រាពន្ធ។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.name).toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `Tax rate ${name} already exists. Use a different name.`,
+            `អត្រាពន្ធ ${name} មានរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
+      const rate = Number(values.rate);
+      if (!Number.isFinite(rate) || rate < 0) {
+        return {
+          error: [
+            "Tax rate must be 0 or more.",
+            "អត្រាពន្ធត្រូវតែចាប់ពី ០ ឡើងទៅ។",
+          ],
+        };
+      }
+      const type = text(values.type);
+      if (type !== "Percentage" && type !== "Fixed") {
+        return {
+          error: ["Choose Percentage or Fixed.", "សូមជ្រើស ភាគរយ ឬ ថេរ។"],
+        };
+      }
+      return { values: { ...values, name, code, rate, type } };
+    },
   }),
   settings({
     id: "settings/group-permissions",
@@ -745,6 +1174,55 @@ export const settingResources: ResourceDef[] = [
       required("name", "Group Name", "ឈ្មោះក្រុម"),
       required("description", "Group Description", "ការពិពណ៌នា"),
     ],
+    canDelete: (row) => {
+      const isOwner =
+        Boolean(row.isOwner ?? row.is_owner) ||
+        text(row.name).toLowerCase() === "owner";
+      if (isOwner) return false;
+      const names = [text(row.name), text(row.description)].filter(Boolean);
+      return !getRows("users").some(
+        (user) =>
+          (text(row.id) !== "" && String(user.groupId ?? "") === String(row.id)) ||
+          names.includes(text(user.group)),
+      );
+    },
+    prepare: (values, existing) => {
+      const rows = getRows("userGroups");
+      const name = text(values.name);
+      const description = text(values.description);
+      if (!name) {
+        return {
+          error: ["Enter a group name.", "សូមបញ្ចូលឈ្មោះក្រុម។"],
+        };
+      }
+      if (name.length > 60) {
+        return {
+          error: [
+            "Group name must be 60 characters or less.",
+            "ឈ្មោះក្រុមត្រូវមាន ៦០ តួអក្សរ ឬតិចជាង។",
+          ],
+        };
+      }
+      if (!description) {
+        return {
+          error: ["Enter a group description.", "សូមបញ្ចូលការពិពណ៌នាក្រុម។"],
+        };
+      }
+      const duplicate = rows.find(
+        (row) =>
+          String(row.id) !== String(existing?.id ?? "") &&
+          text(row.name).toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          error: [
+            `User group ${name} already exists. Use a different name.`,
+            `ក្រុមអ្នកប្រើប្រាស់ ${name} មានរួចហើយ។ សូមប្រើឈ្មោះផ្សេង។`,
+          ],
+        };
+      }
+      return { values: { ...values, name, description } };
+    },
   }),
   settings({
     id: "settings/printers",

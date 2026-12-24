@@ -93,6 +93,16 @@ export function SyncButton({
               "គ្មានអ៊ីនធឺណិត។ អាចលក់បន្តបាន៖ ការលក់រក្សាទុកក្នុងឧបករណ៍នេះ ហើយផ្ញើដោយស្វ័យប្រវត្តិពេលមានអ៊ីនធឺណិតវិញ។",
             ],
           }
+        : state.status === "reconnecting"
+          ? {
+              icon: "refresh",
+              tone: "busy",
+              label: ["Reconnecting…", "កំពុងភ្ជាប់ឡើងវិញ…"],
+              note: [
+                "Checking the server for changes. No need to refresh the page.",
+                "កំពុងពិនិត្យម៉ាស៊ីនមេរកការកែប្រែ។ មិនចាំបាច់ refresh ទំព័រទេ។",
+              ],
+            }
         : state.status === "syncing" || pending > 0
           ? {
               icon: "refresh",
