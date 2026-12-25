@@ -540,6 +540,96 @@
   align-items: center;
   gap: 8px;
 }
+.promo-section {
+  display: grid;
+  gap: 8px;
+}
+.promo-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e7ecf1;
+  border-left: 3px solid var(--primary);
+  border-radius: 3px;
+}
+.promo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.promo-head .link-danger {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: #c0392b;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.org-tree {
+  display: grid;
+  gap: 2px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  background: #f8fafc;
+  border: 1px solid #e7ecf1;
+  border-radius: 3px;
+}
+.org-tree.is-disabled .org-node {
+  cursor: default;
+  opacity: 0.8;
+}
+.org-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.org-node:hover {
+  background: #eef4fb;
+}
+.org-kind {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #5b6b7b;
+  background: #e8eef5;
+}
+.org-company .org-kind {
+  color: #1d4ed8;
+  background: #e0eaff;
+}
+.org-unit .org-kind {
+  color: #7c3aed;
+  background: #ede9fe;
+}
+.org-area .org-kind {
+  color: #0f766e;
+  background: #ccfbf1;
+}
+.org-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.org-node small {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
 .file-browse .btn {
   display: inline-flex;
   flex: none;

@@ -10,6 +10,7 @@ import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import { openProductDialog, useProductDialog } from "../actions";
 import { categoryLabel } from "../labels";
 import { rememberProductsScroll } from "../list-scroll";
+import { productPromotions } from "../promotion";
 import {
   balancesOf,
   productCost,
@@ -143,6 +144,7 @@ function ProductDetails({
   const { products } = useProducts();
   const { can, branchNames } = usePermissions();
   const warehouses = useCollection("warehouses").rows;
+  const branches = useCollection("branches").rows;
   // The saved product, so stock shown is current even if it changed.
   const product = products.find((item) => item.id === opened.id) ?? opened;
   const unit = productUnit(product);
@@ -170,6 +172,25 @@ function ProductDetails({
         branchNames === null ||
         branchNames.includes(branchName(lot.warehouseId)),
     );
+  const promotions = productPromotions(product);
+  const promotionText = (promo: (typeof promotions)[number]) => {
+    const areaName = promo.branchId
+      ? String(
+          branches.find(
+            (row) =>
+              String(row.id) === promo.branchId ||
+              String(row.name) === promo.branchId,
+          )?.name ?? promo.branchId,
+        )
+      : "";
+    const scope =
+      areaName ||
+      promo.group ||
+      l(["All Areas", "គ្រប់តំបន់"]);
+    const start = promo.start ? formatDate(promo.start) : "…";
+    const end = promo.end ? formatDate(promo.end) : "…";
+    return `${formatMoney(promo.price)} (${start} – ${end}) · ${scope}`;
+  };
 
   const info: [string, string][] = [
     [t.code, product.sku],
@@ -184,17 +205,13 @@ function ProductDetails({
       ? [[t.cost, formatMoney(productCost(product))] as [string, string]]
       : []),
     [t.price, formatMoney(product.price)],
-    ...(product.promotion
-      ? [
-          [
-            l(["Promotion", "ប្រូម៉ូសិន"]),
-            `${formatMoney(product.promotion.price)} (${formatDate(product.promotion.start)} – ${formatDate(product.promotion.end)})` +
-              (product.promotion.group
-                ? ` · ${product.promotion.group}`
-                : ` · ${l(["All price groups", "គ្រប់ក្រុមតម្លៃ"])}`),
-          ] as [string, string],
-        ]
-      : []),
+    ...(promotions.map(
+      (promo) =>
+        [l(["Promotion", "ប្រូម៉ូសិន"]), promotionText(promo)] as [
+          string,
+          string,
+        ],
+    )),
     [t.alertQuantity, formatNumber(alert, 3)],
     [t.lastUpdated, formatDate(product.updatedAt, true)],
   ];
@@ -211,8 +228,8 @@ function ProductDetails({
         </div>
         <table className="data-table compact">
           <tbody>
-            {info.map(([label, value]) => (
-              <tr key={label}>
+            {info.map(([label, value], index) => (
+              <tr key={`${label}-${index}`}>
                 <th scope="row" className="row-head">
                   {label}
                 </th>

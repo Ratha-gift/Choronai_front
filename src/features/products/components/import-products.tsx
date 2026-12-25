@@ -199,6 +199,7 @@ export function ImportProductsPage() {
                 price: Math.round(price * rate),
                 additional: 0,
                 promotion: null,
+                promotions: [],
                 alertQuantity: alert,
                 quantity: 0,
                 // Only links: WeERP's file names (no_image.png) are not here.

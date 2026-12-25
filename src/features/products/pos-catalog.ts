@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Product } from "./types";
+import { normalizePromotions } from "./promotion";
 import {
   claimTabLeader,
   postTabMessage,
@@ -121,7 +122,7 @@ function number(value: unknown, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function toProduct(row: ApiProduct, warehouseId: string): Product {
+export function toProduct(row: ApiProduct, warehouseId: string): Product {
   const stock = (row.stock && typeof row.stock === "object" ? row.stock : {}) as Record<string, unknown>;
   return {
     id: String(row.id),
@@ -145,8 +146,11 @@ function toProduct(row: ApiProduct, warehouseId: string): Product {
     purchaseUnit: row.purchase_unit == null ? undefined : String(row.purchase_unit),
     additional: number(row.additional),
     promotion: row.promotion && typeof row.promotion === "object"
-      ? row.promotion as Product["promotion"]
+      ? normalizePromotions([row.promotion])[0] ?? null
       : null,
+    promotions: Array.isArray(row.promotions)
+      ? normalizePromotions(row.promotions)
+      : undefined,
     prices: Array.isArray(row.prices)
       ? row.prices.map((item) => {
           const price = item as Record<string, unknown>;

@@ -30,6 +30,7 @@ import { useWarehouseStock } from "../warehouse-stock";
 import { usePermissions } from "@/features/settings/permissions";
 import {
   allowedProductIdsForWarehouse,
+  areaForWarehouse,
   effectivePriceGroup,
 } from "@/features/settings/branch-tree";
 
@@ -61,6 +62,8 @@ export function ProductsView() {
   const warehouseRow = warehouses.find((row) => String(row.name) === warehouse);
   // Effective price group: the Area catalog first, then the warehouse value.
   const priceGroup = effectivePriceGroup(warehouseRow, branches, areaCatalogs);
+  const shopArea = areaForWarehouse(warehouseRow, branches);
+  const areaId = shopArea ? String(shopArea.id) : undefined;
   // A shop warehouse only shows the products its Area catalog allows.
   const allowedIds = warehouse
     ? allowedProductIdsForWarehouse(warehouseRow, branches, areaCatalogs)
@@ -113,14 +116,15 @@ export function ProductsView() {
       // price struck through, matching the POS screen.
       render: (product) => {
         const price = sellingPrice(product);
-        return promotionActive(product, undefined, priceGroup) ? (
+        return promotionActive(product, undefined, priceGroup, areaId) ? (
           <>
             <s className="muted">{formatMoney(price)}</s>{" "}
             {formatMoney(
               activePrice(
-                { price, promotion: product.promotion },
+                { ...product, price },
                 undefined,
                 priceGroup,
+                areaId,
               ),
             )}
           </>

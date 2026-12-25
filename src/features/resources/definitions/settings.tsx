@@ -198,6 +198,7 @@ function priceGroupInUse(name: string): boolean {
   return getProducts().some(
     (product) =>
       (product.prices ?? []).some((row) => row.group === wanted) ||
+      (product.promotions ?? []).some((row) => row.group === wanted) ||
       product.promotion?.group === wanted,
   );
 }

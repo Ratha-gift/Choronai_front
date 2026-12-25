@@ -14,7 +14,7 @@ import { Modal } from "@/components/ui/modal";
 import { Select, NativeSelect } from "@/components/ui/select";
 import { addRow, getRows, setRows, useCollection } from "@/data/collections";
 import { warehouseOfBranch } from "@/features/settings/branches";
-import { allowedProductIdsForWarehouse } from "@/features/settings/branch-tree";
+import { allowedProductIdsForWarehouse, areaForWarehouse } from "@/features/settings/branch-tree";
 import type { LineItem, Row, Transaction } from "@/data/types";
 import {
   adjustStock,
@@ -285,6 +285,9 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
     branches.rows,
     areaCatalogs.rows,
   );
+  // Area-scoped promotions follow the shop's Level 3 Area.
+  const shopArea = areaForWarehouse(warehouseRow, branches.rows);
+  const areaId = shopArea ? String(shopArea.id) : undefined;
   // Products a shop warehouse may sell: only those in its Area catalog.
   const allowedIds = allowedProductIdsForWarehouse(
     warehouseRow,
@@ -415,7 +418,7 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
       );
       return false;
     }
-    cart.add(product, quantity, priceGroup);
+    cart.add(product, quantity, priceGroup, areaId);
     return true;
   }
 
@@ -1147,12 +1150,22 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
                         }}
                       >
                         {product.sku} - {product.name}{" "}
-                        {promotionActive(product, undefined, priceGroup) ? (
+                        {promotionActive(
+                          product,
+                          undefined,
+                          priceGroup,
+                          areaId,
+                        ) ? (
                           <>
                             <s>{formatMoney(product.price)}</s>{" "}
                             <b>
                               {formatMoney(
-                                activePrice(product, undefined, priceGroup),
+                                activePrice(
+                                  product,
+                                  undefined,
+                                  priceGroup,
+                                  areaId,
+                                ),
                               )}
                             </b>
                           </>
@@ -1515,13 +1528,18 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
                     <span className="pos-card-info">
                       <span className="pos-card-name">{product.name}</span>
                       <span className="pos-card-price">
-                        {promotionActive(product, undefined, priceGroup) && (
+                        {promotionActive(
+                          product,
+                          undefined,
+                          priceGroup,
+                          areaId,
+                        ) && (
                           <s className="pos-card-old-price">
                             {formatMoney(product.price)}
                           </s>
                         )}{" "}
                         {formatMoney(
-                          activePrice(product, undefined, priceGroup),
+                          activePrice(product, undefined, priceGroup, areaId),
                         )}
                         {WEIGHT_UNITS.includes(productUnit(product))
                           ? `/${productUnit(product)}`
@@ -1583,6 +1601,7 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
             cart={cart}
             rate={rate}
             priceGroup={priceGroup}
+            areaId={areaId}
             onAdd={(quantity, productDiscount) => {
               if (!addLine(selectedProduct, quantity)) return false;
               cart.setProductDiscount(selectedProduct.id, productDiscount);
@@ -1984,6 +2003,7 @@ function ProductSalePanel({
   cart,
   rate,
   priceGroup,
+  areaId,
   onAdd,
 }: {
   product: Product | null;
@@ -1991,6 +2011,8 @@ function ProductSalePanel({
   rate: number;
   /** Warehouse price group; group-limited promotions only apply here. */
   priceGroup?: string;
+  /** Shop Level 3 Area; Area promotions only apply here. */
+  areaId?: string;
   /** productDiscount: a percentage, or riel off this line. */
   onAdd: (
     quantity: number,
@@ -2021,7 +2043,9 @@ function ProductSalePanel({
   const [replaceOnNextKey, setReplaceOnNextKey] = useState(true);
   const unit = product ? productUnit(product) : "";
   const quantityValue = toNumber(quantity);
-  const unitPrice = product ? activePrice(product, undefined, priceGroup) : 0;
+  const unitPrice = product
+    ? activePrice(product, undefined, priceGroup, areaId)
+    : 0;
   const qty = Math.max(0, quantityValue);
   const typedDiscount = Math.max(0, toNumber(productDiscount));
   // The discount is taken off the original unit price, never off the small
