@@ -191,7 +191,7 @@ export function DataTable<T extends { id: string }>({
   const { l, t } = useLanguage();
   const savedView = viewKey ? viewStates.get(viewKey) : undefined;
   const [pageSize, setPageSize] = useState(
-    savedView?.pageSize ?? (footer === "filters" ? 10 : 25),
+    savedView?.pageSize ?? (footer === "filters" ? 50 : 25),
   );
   const [goTo, setGoTo] = useState("");
   const [page, setPage] = useState(savedView?.page ?? 1);

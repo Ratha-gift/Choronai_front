@@ -34,6 +34,7 @@ export const DEFAULT_PERMISSIONS: GroupPermissionMap = {
     "sales.pos",
     "sales.payments",
     "sales.returns",
+    "sales.refundAnyBranch",
     "sales.cancel",
     "sales.registers",
     ...crud("memberCards"),

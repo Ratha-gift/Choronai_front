@@ -93,22 +93,37 @@ export function SyncStatus() {
   // Let the cashier hide the "waiting for connection" notice; it comes back
   // when the status or the number of pending updates changes.
   const [dismissed, setDismissed] = useState(false);
+  // A normal save finishes syncing in well under a second; showing the
+  // waiting panel for that flash looks like a failure next to "saved". Only
+  // reveal the (non-error) notice once the sync is still unresolved after a
+  // short grace period. Errors and conflicts still show at once.
+  const [delayed, setDelayed] = useState(false);
+  const active = !["idle", "synced"].includes(state.status);
   const blocked = ["conflict", "error"].includes(state.status);
   useEffect(() => setDismissed(false), [state.status, state.pending]);
+  useEffect(() => {
+    if (!active || blocked) {
+      setDelayed(false);
+      return;
+    }
+    const timer = setTimeout(() => setDelayed(true), 2000);
+    return () => clearTimeout(timer);
+  }, [active, blocked]);
   useEffect(() => {
     if (
       blocked ||
       dismissed ||
-      ["idle", "synced"].includes(state.status) ||
+      !active ||
+      !delayed ||
       // Stay visible until the reconnect finishes so nobody refreshes by hand.
       state.status === "reconnecting"
     )
       return;
     const timer = window.setTimeout(() => setDismissed(true), 4500);
     return () => window.clearTimeout(timer);
-  }, [blocked, dismissed, state.status, state.pending]);
-  if (["idle", "synced"].includes(state.status)) return null;
-  if (!blocked && dismissed) return null;
+  }, [blocked, dismissed, active, delayed, state.status, state.pending]);
+  if (!active) return null;
+  if (!blocked && (dismissed || !delayed)) return null;
   const expired = state.status === "error" && signedOut(state.error);
   const reason = blocked
     ? refusal(state.error)

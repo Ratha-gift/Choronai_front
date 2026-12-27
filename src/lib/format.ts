@@ -1,3 +1,5 @@
+import { peekStored } from "./store";
+
 /** New row ids are UUIDs: the Laravel API keys every table by UUID. */
 export const makeId = (): string => {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto)
@@ -33,26 +35,9 @@ export const rielDue = (riel: number) =>
 export const rielChange = (riel: number) =>
   Math.floor(riel / RIEL_NOTE + 1e-6) * RIEL_NOTE;
 
-/** Reads a JSON value from localStorage, parsed once per change. */
-const parsed = new Map<string, [string | null, unknown]>();
+/** The shared setting as already parsed by the store cache (see store.ts). */
 function stored(key: string): unknown {
-  if (typeof window === "undefined") return null;
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-  const hit = parsed.get(key);
-  if (hit && hit[0] === raw) return hit[1];
-  let value: unknown = null;
-  try {
-    value = raw ? JSON.parse(raw) : null;
-  } catch {
-    value = null;
-  }
-  parsed.set(key, [raw, value]);
-  return value;
+  return peekStored(key) ?? null;
 }
 
 /**

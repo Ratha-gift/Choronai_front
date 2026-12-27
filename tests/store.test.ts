@@ -28,6 +28,10 @@ const storage = new MemoryStorage();
   storage;
 (globalThis as unknown as { window: unknown }).window = globalThis;
 
+// Persistence is async (IndexedDB, or its localStorage fallback behind an
+// awaited open), so let the fire-and-forget writes settle before asserting.
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 test("laravel mode stops mirroring history into browser storage", async () => {
   const { applyRemote, markLaravelMode, readStored } = await import(
     "../src/lib/store"
@@ -51,6 +55,7 @@ test("laravel mode stops mirroring history into browser storage", async () => {
     "choronai-sales-v1": [{ id: "sale-1" }],
     "choronai-customers-v1": [{ id: "customer-1" }],
   });
+  await flush();
   assert.equal(storage.getItem("choronai-sales-v1"), null);
   assert.ok(storage.getItem("choronai-customers-v1"));
   assert.equal(
@@ -67,6 +72,7 @@ test("demo mode still keeps every collection on this device", async () => {
 
   markLaravelMode(false);
   applyRemote({ "choronai-sales-v1": [{ id: "demo-1" }] });
+  await flush();
 
   assert.ok(storage.getItem("choronai-sales-v1"));
   assert.equal(

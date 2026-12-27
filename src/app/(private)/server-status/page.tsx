@@ -6,6 +6,7 @@ import { useCollection } from "@/data/collections";
 import { useLanguage } from "@/i18n";
 import { ActivityLog } from "@/components/layout/audit-log";
 import { formatMoney } from "@/lib/format";
+import { idbLoadAll } from "@/lib/idb";
 import { LoginHistory } from "@/components/layout/login-history";
 
 type Metrics = {
@@ -181,11 +182,14 @@ export default function ServerStatusPage() {
   }, [auto, load]);
   // Real sign-ins come from the server: see <LoginHistory /> below.
 
-  function backup() {
+  async function backup() {
     const data: Record<string, string | null> = {};
+    // Collections now live in IndexedDB; small keys may remain in localStorage.
+    for (const [key, value] of await idbLoadAll())
+      if (key.startsWith("choronai-")) data[key] = withoutSecrets(value);
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)!;
-      if (key.startsWith("choronai-"))
+      if (key.startsWith("choronai-") && !(key in data))
         data[key] = withoutSecrets(localStorage.getItem(key));
     }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -330,7 +334,7 @@ export default function ServerStatusPage() {
           <span className="muted">
             Backup: {lastBackup ? new Date(lastBackup).toLocaleString() : l(["never", "មិនទាន់មាន"])}
           </span>
-          <button className="btn btn-primary" onClick={backup}>
+          <button className="btn btn-primary" onClick={() => void backup()}>
             {l(["Backup now", "Backup ឥឡូវ"])}
           </button>
         </div>
