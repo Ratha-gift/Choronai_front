@@ -29,9 +29,10 @@ const session = new MemoryStorage();
 (globalThis as unknown as { window: unknown }).window = globalThis;
 
 const calls: string[] = [];
-const response = (body: unknown) => ({
+const response = (body: unknown, headers: Record<string, string> = {}) => ({
   ok: true,
   status: 200,
+  headers: new Headers(headers),
   json: async () => body,
 });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -39,6 +40,15 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 (globalThis as unknown as { fetch: unknown }).fetch = async (url: string) => {
   calls.push(url);
   if (url.includes("since=")) {
+    const since = Number(url.split("since=")[1]);
+    if (since >= 11) {
+      return response({
+        initialized: true,
+        backend: "laravel",
+        revision: 11,
+        unchanged: true,
+      });
+    }
     return response({
       initialized: true,
       backend: "laravel",
@@ -53,17 +63,22 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       full: {},
     });
   }
-  return response({
-    initialized: true,
-    backend: "laravel",
-    revision: 10,
-    scope: "scope-a",
-    data: {
-      "choronai-sales-v1": [{ id: "sale-old", reference: "Old" }],
-      "choronai-branches-v1": [{ id: "branch-1", name: "Central" }],
-      "choronai-customers-v1": [{ id: "c-1", name: "Sokha" }],
+  return response(
+    {
+      initialized: true,
+      backend: "laravel",
+      revision: 10,
+      scope: "scope-a",
+      data: {
+        "choronai-sales-v1": [{ id: "sale-old", reference: "Old" }],
+        "choronai-branches-v1": [{ id: "branch-1", name: "Central" }],
+        "choronai-customers-v1": [{ id: "c-1", name: "Sokha" }],
+      },
     },
-  });
+    // The pre-rendered full snapshot is one revision behind; the browser
+    // catches up with ?since=10 right after applying it.
+    { "x-workspace-current": "11" },
+  );
 };
 
 test("a reload asks only for changes since the cached snapshot", async () => {
@@ -72,12 +87,16 @@ test("a reload asks only for changes since the cached snapshot", async () => {
   const { SEED } = await import("../src/data/seed");
 
   await connectWorkspace("cache-owner", true);
-  assert.equal(calls.at(-1), "/api/workspace");
+  assert.deepEqual(calls.slice(0, 2), [
+    "/api/workspace?stale=1",
+    "/api/workspace?since=10",
+  ]);
+  assert.equal(calls.at(-1), "/api/workspace?since=10");
   // Let the best-effort snapshot write finish before the simulated reload.
   await sleep(30);
 
   await connectWorkspace("cache-owner", true);
-  assert.equal(calls.at(-1), "/api/workspace?since=10");
+  assert.equal(calls.at(-1), "/api/workspace?since=11");
 
   const sales = readStored("choronai-sales-v1", SEED.sales) as {
     id: string;
