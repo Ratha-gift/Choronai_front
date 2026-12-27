@@ -5,6 +5,7 @@ import { NativeSelect } from "@/components/ui/select";
 import { useLanguage, type Label } from "@/i18n";
 import { formatDate } from "@/lib/format";
 import { usesLaravel } from "@/lib/sync";
+import { useNearViewport } from "@/lib/use-near-viewport";
 
 /** One row of Laravel audit_logs (GET /audit/history/{id}, /audit/activity). */
 export type AuditEntry = {
@@ -303,6 +304,7 @@ export function RecordHistory({
  */
 export function ActivityLog() {
   const { l } = useLanguage();
+  const [boxRef, near] = useNearViewport<HTMLDivElement>();
   const [rows, setRows] = useState<AuditEntry[] | "denied" | null>(null);
   const [action, setAction] = useState("");
   const [entity, setEntity] = useState("");
@@ -316,7 +318,7 @@ export function ActivityLog() {
     setRows(await loadJson(`/api/backend/audit/activity?${query}`));
   }, [action, entity]);
   useEffect(() => {
-    if (!usesLaravel()) return;
+    if (!usesLaravel() || !near) return;
     void load();
     // A hidden tab asks nothing; it catches up when shown again.
     const tick = () => {
@@ -328,7 +330,7 @@ export function ActivityLog() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [load]);
+  }, [load, near]);
 
   if (!usesLaravel() || rows === "denied") return null;
   const system = l(["system", "ប្រព័ន្ធ"]);
@@ -352,6 +354,7 @@ export function ActivityLog() {
   );
 
   return (
+    <div ref={boxRef}>
     <Box
       icon="list"
       title={l(["Activity log", "កំណត់ត្រាសកម្មភាព"])}
@@ -472,5 +475,6 @@ export function ActivityLog() {
         </tbody>
       </table>
     </Box>
+    </div>
   );
 }

@@ -42,6 +42,9 @@ function isLaravelMode() {
   return laravelMode;
 }
 
+/** Whether this browser last used the Laravel server; also true offline. */
+export const storedLaravelMode = () => isLaravelMode();
+
 /** Remembers which backend serves this browser, and frees old history copies. */
 export function markLaravelMode(on: boolean) {
   laravelMode = on;
@@ -78,6 +81,13 @@ function persistLocally(key: string) {
 
 /** A collection that grows with the shop's history (server-owned). */
 export const isHistoryKey = (key: string) => HISTORY_KEYS.has(key);
+
+/** Current server-owned values in memory, for the persistent workspace cache. */
+export function sharedSnapshot(): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of cache) if (isSharedKey(key)) out[key] = value;
+  return out;
+}
 
 // Until the app has hydrated, every hook returns its seed, so the first
 // browser render matches the server HTML exactly (the server cannot read
@@ -300,11 +310,12 @@ export function applyRemotePatch(
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch {
-      notify("Browser storage is full; server data loaded in memory.");
+      notify("Browser storage is full; server data loaded in memory.", "info");
     }
   }
   listeners.forEach((set, key) => {
-    if (isSharedKey(key) && touched.has(key)) set.forEach((listener) => listener());
+    if (isSharedKey(key) && touched.has(key))
+      set.forEach((listener) => listener());
   });
 }
 

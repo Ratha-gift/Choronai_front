@@ -13,6 +13,7 @@ import {
 import { useExpiryRows } from "@/features/reports/table-reports";
 import { useReportData } from "@/features/reports/use-report-data";
 import { usePermissions } from "@/features/settings/permissions";
+import { inScope } from "@/features/settings/branch-tree";
 import { useLanguage, type Label } from "@/i18n";
 import { formatDate, formatNumber } from "@/lib/format";
 import { useSession } from "@/lib/auth";
@@ -29,7 +30,7 @@ const SHOWN = 5;
  */
 export function AlertsMenu() {
   const { l } = useLanguage();
-  const { can, canOpen, branch } = usePermissions();
+  const { can, canOpen, branchNames } = usePermissions();
   const username = useSession()?.username ?? "";
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -63,7 +64,7 @@ export function AlertsMenu() {
     ? issues
         .filter(
           (row) =>
-            canReceiveTransfer(row) && (!branch || row.toBranch === branch),
+            canReceiveTransfer(row) && inScope(branchNames, row.toBranch),
         )
         .sort((a, b) => String(b.date).localeCompare(String(a.date)))
     : [];
@@ -74,7 +75,7 @@ export function AlertsMenu() {
           (row) =>
             !!row.toBranch &&
             row.status === "pending" &&
-            (!branch || row.toBranch === branch),
+            inScope(branchNames, row.toBranch),
         )
         .sort((a, b) => String(b.date).localeCompare(String(a.date)))
     : [];
@@ -84,7 +85,7 @@ export function AlertsMenu() {
     ? issues
         .filter(
           (row) =>
-            row.status === "pending" && (!branch || row.branch === branch),
+            row.status === "pending" && inScope(branchNames, row.branch),
         )
         .sort((a, b) => String(b.date).localeCompare(String(a.date)))
     : [];
@@ -117,6 +118,7 @@ export function AlertsMenu() {
             `${fresh.length} transfer(s) on the way to your branch (waiting for approval).`,
             `មានការផ្ទេរស្តុក ${fresh.length} កំពុងមកសាខាអ្នក (រង់ចាំអនុម័ត)។`,
           ]),
+      "info",
     );
     localStorage.setItem(key, JSON.stringify([...seen, ...fresh].slice(-200)));
   }, [incomingKey, username, l]);

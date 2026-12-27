@@ -78,8 +78,8 @@ const latest = <T extends { date: string }>(rows: T[]) =>
 export function DashboardView() {
   const { l, t } = useLanguage();
   const [tab, setTab] = useState<Tab>("sales");
-  // Users without "See all branches" see their own branch's figures.
-  const { branch } = usePermissions();
+  // Users without "See all branches" see only the shops in their scope.
+  const { branchNames } = usePermissions();
   // The figures are shown for a date range (default: this month), like a sales
   // report; the tiles and the Latest Five tables all follow it.
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -99,11 +99,15 @@ export function DashboardView() {
     const stamp = new Date(row.date).getTime();
     return !Number.isNaN(stamp) && stamp >= fromMs && stamp <= toMs;
   };
-  const inScope = (rows: Transaction[]) =>
-    (branch
-      ? rows.filter((row) => row.branch === branch || row.toBranch === branch)
-      : rows
-    ).filter(inRange);
+  const inBranchScope = (rows: Transaction[]) =>
+    branchNames === null
+      ? rows
+      : rows.filter(
+          (row) =>
+            branchNames.includes(String(row.branch ?? "")) ||
+            branchNames.includes(String(row.toBranch ?? "")),
+        );
+  const inScope = (rows: Transaction[]) => inBranchScope(rows).filter(inRange);
   const sales = inScope(useCollection<Transaction>("sales").rows);
   const returns = inScope(useCollection<Transaction>("saleReturns").rows);
   const receives = inScope(useCollection<Transaction>("stockReceives").rows);
@@ -114,6 +118,10 @@ export function DashboardView() {
   const salesTotal = sum(sales, (row) => row.grandTotal);
   const paidTotal = sum(sales, (row) => row.paid);
   const returnedTotal = sum(returns, (row) => row.grandTotal);
+  // Returned goods are not revenue: the sales and payment tiles show what
+  // the shop kept after refunds, not the original grand total.
+  const netSales = salesTotal - returnedTotal;
+  const netPaid = paidTotal - returnedTotal;
   // Each part shows only with its permission (Settings → Group Permissions).
   const { can, canOpen } = usePermissions();
   const session = useSession();
@@ -126,21 +134,21 @@ export function DashboardView() {
   }[] = [
     {
       label: ["Sales", "ការលក់"],
-      value: salesTotal,
+      value: netSales,
       icon: "cart",
       color: "blue",
       need: "sales.view",
     },
     {
       label: ["Balance Sales", "សមតុល្យលក់"],
-      value: salesTotal - paidTotal - returnedTotal,
+      value: netSales - netPaid,
       icon: "dollar",
       color: "red",
       need: "sales.view",
     },
     {
       label: ["Payment Sales", "ការទូទាត់លក់"],
-      value: paidTotal,
+      value: netPaid,
       icon: "money",
       color: "cyan",
       need: "sales.view",
@@ -240,9 +248,11 @@ export function DashboardView() {
         row.customer ?? "",
         formatMoney(row.grandTotal),
         formatMoney(row.returned),
-        formatMoney(row.paid),
+        formatMoney(Math.max(0, row.paid - toNumber(row.returned))),
         formatMoney(row.discount),
-        formatMoney(row.grandTotal - row.paid - toNumber(row.returned)),
+        formatMoney(
+          Math.max(0, row.grandTotal - row.paid - toNumber(row.returned)),
+        ),
         <StatusLabel key="s" status={row.paymentStatus} />,
       ]),
     ),

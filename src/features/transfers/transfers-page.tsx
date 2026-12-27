@@ -12,6 +12,7 @@ import { usePermissions } from "@/features/settings/permissions";
 import { canReceiveTransfer } from "@/features/transactions/kinds";
 import { useLanguage, type Label } from "@/i18n";
 import { ReportShortDialog } from "./report-short";
+import { inScope } from "@/features/settings/branch-tree";
 
 type TransferRow = {
   id: string;
@@ -52,7 +53,7 @@ const STATUS: Record<string, Label> = {
  */
 export function TransfersPage() {
   const { l } = useLanguage();
-  const { branch, can } = usePermissions();
+  const { branchNames, can } = usePermissions();
   const issues = useCollection<Transaction>("stockIssues").rows;
   const receives = useCollection<Transaction>("stockReceives").rows;
   // "Report short": from this page, or Stock Issue → Actions (?short=id).
@@ -65,7 +66,8 @@ export function TransfersPage() {
     // Without "See all branches": transfers leaving or reaching your branch.
     .filter(
       (issue) =>
-        !branch || issue.branch === branch || issue.toBranch === branch,
+        inScope(branchNames, issue.branch) ||
+        inScope(branchNames, issue.toBranch),
     )
     .map((issue) => {
       const sent = issue.items.reduce((sum, line) => sum + line.quantity, 0);
@@ -99,7 +101,7 @@ export function TransfersPage() {
           canReceiveTransfer(issue) &&
           outstanding > 0 &&
           can("stock.receive") &&
-          (!branch || issue.toBranch === branch),
+          inScope(branchNames, issue.toBranch),
       };
     });
 

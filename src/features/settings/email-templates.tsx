@@ -63,7 +63,7 @@ export function EmailTemplates() {
                   notify(t.settingsSaved);
                 }}
               >
-                {t.save}
+                {l(["Save", "រក្សាទុក"])}
               </button>
               <button
                 className="btn btn-default"

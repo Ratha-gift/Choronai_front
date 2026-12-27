@@ -5,6 +5,7 @@ import { Icon } from "@/components/icons";
 import { useLanguage, type Label } from "@/i18n";
 import { downloadText } from "@/lib/csv";
 import { flush, pendingBackup, pendingItems, useSyncStatus } from "@/lib/sync";
+import { AREA, cleanKey } from "./sync-areas";
 
 /** Whether the browser has a network connection right now. */
 function useOnline() {
@@ -28,23 +29,6 @@ type Look = {
   label: Label;
   note: Label;
 };
-
-/** Friendly names for the collections a pending change can touch. */
-const AREA: Record<string, Label> = {
-  sales: ["Sale", "ការលក់"],
-  saleReturns: ["Return", "ការត្រឡប់"],
-  registers: ["Register", "បញ្ជរ"],
-  customers: ["Customer", "អតិថិជន"],
-  suppliers: ["Supplier", "អ្នកផ្គត់ផ្គង់"],
-  "next-catalog": ["Product", "ផលិតផល"],
-  stockReceives: ["Stock Receive", "ទទួលស្តុក"],
-  stockIssues: ["Stock Issue", "បញ្ចេញស្តុក"],
-  adjustments: ["Stock Adjustment", "កែតម្រូវស្តុក"],
-  users: ["User", "អ្នកប្រើ"],
-  memberCards: ["Member Card", "កាតសមាជិក"],
-};
-const cleanKey = (key: string) =>
-  key.replace(/^choronai-/, "").replace(/-v\d+$/, "");
 
 /**
  * POS header button for data kept on this device. Changes are saved in the
@@ -109,6 +93,16 @@ export function SyncButton({
               "គ្មានអ៊ីនធឺណិត។ អាចលក់បន្តបាន៖ ការលក់រក្សាទុកក្នុងឧបករណ៍នេះ ហើយផ្ញើដោយស្វ័យប្រវត្តិពេលមានអ៊ីនធឺណិតវិញ។",
             ],
           }
+        : state.status === "reconnecting"
+          ? {
+              icon: "refresh",
+              tone: "busy",
+              label: ["Reconnecting…", "កំពុងភ្ជាប់ឡើងវិញ…"],
+              note: [
+                "Checking the server for changes. No need to refresh the page.",
+                "កំពុងពិនិត្យម៉ាស៊ីនមេរកការកែប្រែ។ មិនចាំបាច់ refresh ទំព័រទេ។",
+              ],
+            }
         : state.status === "syncing" || pending > 0
           ? {
               icon: "refresh",

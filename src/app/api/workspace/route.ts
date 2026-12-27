@@ -13,20 +13,77 @@ export const dynamic = "force-dynamic";
  */
 const useLocal = () => process.env.CHORONAI_WORKSPACE !== "laravel";
 const MAX_COMMIT = 25_000_000;
+// Bump when the snapshot shape changes but the revision does not.
+const CACHE_VERSION = "w3";
 
-/** Passes Laravel's answer on; its { message } becomes the { error } sync.ts shows. */
-async function relay(upstream: Response) {
-  const body = await upstream.json().catch(() => ({}));
-  const result =
-    upstream.ok || body.error
-      ? body
-      : {
-          ...body,
-          error:
-            upstream.status === 401
-              ? "Sign in required"
-              : body.message || `Server error (${upstream.status})`,
-        };
+/**
+ * A full snapshot is safe to keep in the browser's private cache: the ETag
+ * names the revision and the permission/branch scope, so another login or a
+ * changed permission set always revalidates to a full response.
+ */
+function etagFor(revision: unknown, scope: unknown) {
+  if (revision === null || revision === undefined || revision === "") return "";
+  const value =
+    typeof revision === "number" ? revision : Number(String(revision));
+  const hash = String(scope ?? "");
+  return Number.isFinite(value) && hash
+    ? `"choronai-workspace-${CACHE_VERSION}-${value}-${hash}"`
+    : "";
+}
+
+const cacheHeaders = (etag: string) => ({
+  "Cache-Control": "private, no-cache",
+  Vary: "Cookie, Authorization",
+  ETag: etag,
+});
+
+const matches = (header: string, etag: string) =>
+  header.split(",").some((value) => value.trim().replace(/^W\//, "") === etag);
+
+const etagFromHeaders = (headers: Headers) =>
+  etagFor(
+    headers.get("x-workspace-revision"),
+    headers.get("x-workspace-scope"),
+  );
+
+/**
+ * Streams Laravel's successful response straight to the browser: a 25 MB
+ * workspace used to be parsed to an object and serialized again here, which
+ * cost seconds of CPU and memory on every reload. Errors are tiny and still
+ * get their { message } turned into the { error } sync.ts shows.
+ */
+async function relay(upstream: Response, etag = "") {
+  if (upstream.ok) {
+    const headers = new Headers();
+    const type = upstream.headers.get("content-type");
+    if (type) headers.set("Content-Type", type);
+    if (etag) {
+      headers.set("Cache-Control", "private, no-cache");
+      headers.set("Vary", "Cookie, Authorization");
+      headers.set("ETag", etag);
+    } else {
+      headers.set("Cache-Control", "no-store");
+    }
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers,
+    });
+  }
+  const raw = await upstream.json().catch(() => null);
+  const body =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const result = body.error
+    ? body
+    : {
+        ...body,
+        error:
+          upstream.status === 401
+            ? "Sign in required"
+            : (typeof body.message === "string" && body.message) ||
+              `Server error (${upstream.status})`,
+      };
   return Response.json(result, {
     status: upstream.status,
     headers: { "Cache-Control": "no-store" },
@@ -55,7 +112,33 @@ export async function GET(request: Request) {
         : params.get("meta") === "1"
           ? "?meta=1"
           : "";
-    return await relay(await apiRequest(`frontend/workspace${query}`));
+    const full = query === "";
+    // A reload asks for the full workspace again. Revalidate with the tiny
+    // revision/scope answer first: when it matches, the browser keeps its
+    // cached snapshot and Laravel never serializes (or sends) the collections.
+    const ifNoneMatch = request.headers.get("if-none-match");
+    let knownTag = "";
+    if (full && ifNoneMatch) {
+      try {
+        const meta = await apiRequest("frontend/workspace?meta=1");
+        if (meta.ok) {
+          const body = await meta.json();
+          knownTag = etagFor(body?.revision, body?.scope);
+          if (knownTag && matches(ifNoneMatch, knownTag))
+            return new Response(null, {
+              status: 304,
+              headers: cacheHeaders(knownTag),
+            });
+        }
+      } catch {
+        // The full request below reports a real server/network failure.
+      }
+    }
+    const upstream = await apiRequest(`frontend/workspace${query}`);
+    const etag = full
+      ? knownTag || etagFromHeaders(upstream.headers)
+      : "";
+    return await relay(upstream, etag);
   } catch {
     return unreachable();
   }
@@ -72,11 +155,15 @@ export async function POST(request: Request) {
       { error: "Workspace update too large" },
       { status: 413 },
     );
+  const offline = request.headers.get("x-choronai-offline") === "1";
   try {
     return await relay(
       await apiRequest("frontend/workspace", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(offline ? { "X-Choronai-Offline": "1" } : {}),
+        },
         body: text,
       }),
     );

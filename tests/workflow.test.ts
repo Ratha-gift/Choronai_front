@@ -461,6 +461,38 @@ test("shared workflow invariants", async (t) => {
       assert.equal(sync.pendingItems().length, 0);
     },
   );
+  await t.test(
+    "a refused document change is not retried as a stale revision",
+    async () => {
+      const transport = globalThis.fetch;
+      let posts = 0;
+      let metas = 0;
+      globalThis.fetch = async (input, init) => {
+        if (init?.method === "POST") {
+          posts++;
+          return Response.json(
+            {
+              error:
+                "Only pending adjustments and issues can be edited or deleted.",
+            },
+            { status: 409 },
+          );
+        }
+        if (String(input).includes("meta=1")) metas++;
+        return transport(input, init);
+      };
+      collections.addRow("customers", {
+        name: "Refused test",
+        phone: "066666666",
+      });
+      await sync.flush();
+      globalThis.fetch = transport;
+      assert.equal(posts, 1);
+      assert.equal(metas, 0);
+      assert.match(sync.pendingBackup(), /Refused test/);
+      assert.throws(() => sync.assertWritable(), /Only pending/);
+    },
+  );
   sync.disconnectWorkspace();
   globalThis.fetch = nativeFetch;
 });

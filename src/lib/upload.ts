@@ -8,12 +8,32 @@ export type ImageFolder =
  * Throws when the API cannot be reached or refuses the file; callers then
  * keep the data URL so the app still works offline.
  */
+/** Decodes a readImage data URL without fetch(), which CSP connect-src blocks. */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) throw new Error("Invalid image data");
+  const header = dataUrl.slice(0, comma);
+  const payload = dataUrl.slice(comma + 1);
+  const type = /^data:([^;,]+)/i.exec(header)?.[1] || "image/jpeg";
+  if (!/;base64/i.test(header))
+    return new Blob([decodeURIComponent(payload)], { type });
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++)
+    bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type });
+}
+
 export async function uploadImage(
   image: File | Blob | string,
   folder: ImageFolder,
 ) {
   const blob =
-    typeof image === "string" ? await (await fetch(image)).blob() : image;
+    typeof image === "string"
+      ? image.startsWith("data:")
+        ? dataUrlToBlob(image)
+        : await (await fetch(image)).blob()
+      : image;
   const type = blob.type || "image/jpeg";
   const extension = type.split("/")[1]?.replace("jpeg", "jpg") || "jpg";
   const body = new FormData();
@@ -36,11 +56,21 @@ export async function uploadImage(
     : `/api/backend/${result.url}`;
 }
 
-/** Uploads, or keeps the data URL when the API is unavailable (offline). */
-export async function uploadOrKeep(dataUrl: string, folder: ImageFolder) {
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Uploads, or keeps the image locally when the API is unavailable (offline). */
+export async function uploadOrKeep(image: Blob | string, folder: ImageFolder) {
   try {
-    return { url: await uploadImage(dataUrl, folder), uploaded: true };
+    return { url: await uploadImage(image, folder), uploaded: true };
   } catch {
-    return { url: dataUrl, uploaded: false };
+    const url = typeof image === "string" ? image : await blobToDataUrl(image);
+    return { url, uploaded: false };
   }
 }

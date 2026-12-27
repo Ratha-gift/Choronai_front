@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Box } from "@/components/ui/box";
 import { useLanguage } from "@/i18n";
 import { formatDate } from "@/lib/format";
+import { useNearViewport } from "@/lib/use-near-viewport";
 
 type Entry = {
   id: number;
@@ -20,6 +21,7 @@ type Entry = {
  */
 export function LoginHistory() {
   const { l } = useLanguage();
+  const [boxRef, near] = useNearViewport<HTMLDivElement>();
   const [rows, setRows] = useState<Entry[] | null>(null);
   const [failedOnly, setFailedOnly] = useState(false);
 
@@ -34,6 +36,7 @@ export function LoginHistory() {
     }
   }, []);
   useEffect(() => {
+    if (!near) return;
     void load();
     // A hidden tab asks nothing; it catches up when shown again.
     const tick = () => {
@@ -45,7 +48,7 @@ export function LoginHistory() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [load]);
+  }, [load, near]);
 
   const shown = (rows ?? []).filter(
     (row) => !failedOnly || row.action === "login_failed",
@@ -60,9 +63,10 @@ export function LoginHistory() {
   } as const;
 
   return (
-    <Box
-      icon="lock"
-      title={l(["Sign-in history", "ប្រវត្តិការចូលប្រើ"])}
+    <div ref={boxRef}>
+      <Box
+        icon="lock"
+        title={l(["Sign-in history", "ប្រវត្តិការចូលប្រើ"])}
       intro={l([
         "The latest 100 sign-ins, failed sign-ins and sign-outs, with the address they came from.",
         "ការចូល ការចូលមិនបាន និងការចេញ 100 ចុងក្រោយ ជាមួយ IP។",
@@ -129,6 +133,7 @@ export function LoginHistory() {
           })}
         </tbody>
       </table>
-    </Box>
+      </Box>
+    </div>
   );
 }

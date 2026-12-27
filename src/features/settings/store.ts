@@ -1,6 +1,6 @@
 "use client";
 import { readStored, useStored, writeStored } from "@/lib/store";
-import { POS_SECTIONS, SYSTEM_SECTIONS, defaultsOf } from "./definitions";
+import { POS_SECTIONS, SCALE_SECTIONS, SYSTEM_SECTIONS, defaultsOf } from "./definitions";
 
 type Values = Record<string, string | number>;
 const STORES = {
@@ -9,6 +9,7 @@ const STORES = {
     seed: defaultsOf(SYSTEM_SECTIONS),
   },
   pos: { key: "choronai-pos-settings-v1", seed: defaultsOf(POS_SECTIONS) },
+  scale: { key: "choronai-scale-settings-v1", seed: defaultsOf(SCALE_SECTIONS) },
 };
 export type SettingsName = keyof typeof STORES;
 

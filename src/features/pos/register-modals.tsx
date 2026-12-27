@@ -10,6 +10,7 @@ import { useLanguage, type Label } from "@/i18n";
 import { formatDate, formatMoney, toNumber } from "@/lib/format";
 import { METHODS } from "./payment-modal";
 import { summarize, type Register } from "./register";
+import { inScope } from "@/features/settings/branch-tree";
 
 const METHOD_LABELS: Record<string, Label> = {
   Cash: ["Cash Payment", "ទូទាត់សាច់ប្រាក់"],
@@ -43,12 +44,16 @@ export function OpenRegisterModal({
   // Opening cash is counted in dollars (main); the warehouse is chosen here (Sethy).
   const total = Math.round(toNumber(usd) * rate);
   // Staff without "See all branches" open it in their branch's warehouse.
-  const { warehouse: ownWarehouse } = usePermissions();
-  const warehouses = useCollection("warehouses").rows.filter(
-    (row) => !ownWarehouse || String(row.name) === ownWarehouse,
+  const { warehouse: ownWarehouse, warehouseNames } = usePermissions();
+  const warehouses = useCollection("warehouses").rows.filter((row) =>
+    inScope(warehouseNames, row.name),
   );
+  const lockedWarehouse =
+    warehouseNames !== null && warehouses.length === 1
+      ? String(warehouses[0].name)
+      : "";
   const [selectedWarehouse, setSelectedWarehouse] = useState(
-    ownWarehouse || warehouse,
+    lockedWarehouse || ownWarehouse || warehouse,
   );
 
   return (
@@ -94,7 +99,7 @@ export function OpenRegisterModal({
             className="form-control"
             required
             value={selectedWarehouse}
-            disabled={!!ownWarehouse}
+            disabled={!!lockedWarehouse}
             onChange={(event) => setSelectedWarehouse(event.target.value)}
           >
             {warehouses.map((row) => (

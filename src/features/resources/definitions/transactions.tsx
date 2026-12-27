@@ -19,6 +19,7 @@ import type { Language } from "@/i18n";
 import { readStored } from "@/lib/store";
 import { balanceOf, col } from "./helpers";
 import { getRows, setRows } from "@/data/collections";
+import { summarize, type Register } from "@/features/pos/register";
 import { stockAt, getProducts } from "@/features/products/store";
 import { notify } from "@/lib/toast";
 import { canPerform } from "@/lib/permissions";
@@ -252,6 +253,17 @@ const paymentStatus = col(
 const status = col("status", "Status", "ស្ថានភាព", "status");
 const sortByDate = { key: "date", desc: true };
 
+/** An open shift's totals are live; closed rows keep what was saved at close. */
+const registerValue =
+  (key: "totalSales" | "invoices" | "expectedCash") => (row: Row) => {
+    if (row.status !== "open") return row[key];
+    return summarize(
+      row as Register,
+      getRows<Transaction>("sales"),
+      getRows<Transaction>("saleReturns"),
+    )[key];
+  };
+
 export const transactionResources: ResourceDef[] = [
   {
     id: "sales/registers",
@@ -276,9 +288,17 @@ export const transactionResources: ResourceDef[] = [
       col("username", "Cashier", "អ្នកគិតលុយ"),
       col("warehouse", "Warehouse", "ឃ្លាំង"),
       col("cashInHand", "Cash in hand", "សាច់ប្រាក់ដើម", "money"),
-      col("totalSales", "Total Sales", "លក់សរុប", "money", { total: true }),
-      col("invoices", "Invoices", "វិក្កយបត្រ", "number", { total: true }),
-      col("expectedCash", "Expected Cash", "សាច់ប្រាក់គួរមាន", "money"),
+      col("totalSales", "Total Sales", "លក់សរុប", "money", {
+        total: true,
+        value: registerValue("totalSales"),
+      }),
+      col("invoices", "Invoices", "វិក្កយបត្រ", "number", {
+        total: true,
+        value: registerValue("invoices"),
+      }),
+      col("expectedCash", "Expected Cash", "សាច់ប្រាក់គួរមាន", "money", {
+        value: registerValue("expectedCash"),
+      }),
       col("countedTotal", "Counted", "រាប់បាន", "money"),
       col("difference", "Difference", "ខុសគ្នា", "money", { total: true }),
       col("note", "Note", "កំណត់ចំណាំ"),
@@ -462,6 +482,8 @@ export const transactionResources: ResourceDef[] = [
     id: "inventory/stock-receive",
     collection: "stockReceives",
     canDelete: (row) => !row.transferId,
+    // Laravel posts a receive immediately, so it cannot be edited or deleted.
+    canManageRow: () => !usesLaravel(),
     title: [
       "Stock Receive (All Branches) (All Warehouses)",
       "ទទួលស្តុក (គ្រប់សាខា) (គ្រប់ឃ្លាំង)",
@@ -494,14 +516,18 @@ export const transactionResources: ResourceDef[] = [
       !getRows("stockReceives").some(
         (receipt) => receipt.transferId === row.id,
       ),
-    menuItems: (row, { navigate, l, branch }) =>
+    // After dispatch/accept/reject Laravel keeps the issue immutable.
+    canManageRow: (row) => !usesLaravel() || row.status === "pending",
+    menuItems: (row, { navigate, l, branchNames }) =>
       row.status === "pending"
         ? // A transfer (it has a destination branch) is accepted by the
           // RECEIVING branch, which then deducts the sending branch's stock and
           // takes it in, all in one step. The sending branch only waits (it can
           // still cancel by deleting), so it gets no Accept button. A plain
           // issue (no destination) is accepted by its own branch as before.
-          !!row.toBranch && !!branch && row.branch === branch
+          !!row.toBranch &&
+          branchNames !== null &&
+          branchNames.includes(String(row.branch ?? ""))
           ? []
           : approvalItems(
               "stock-issue",
@@ -562,6 +588,8 @@ export const transactionResources: ResourceDef[] = [
     collection: "adjustments",
     canDelete: (row) =>
       row.status !== "approved" || canPerform("stock.approve"),
+    // Only a pending adjustment is still editable/deletable on the server.
+    canManageRow: (row) => !usesLaravel() || row.status === "pending",
     title: [
       "Stock Adjustment (All Branches) (All Warehouses)",
       "កែតម្រូវស្តុក (គ្រប់សាខា) (គ្រប់ឃ្លាំង)",

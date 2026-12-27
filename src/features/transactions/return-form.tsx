@@ -25,9 +25,12 @@ import { useHydrated } from "@/lib/store";
 import { notify } from "@/lib/toast";
 import { KINDS, lineDelta } from "./kinds";
 import { usePermissions } from "@/features/settings/permissions";
+import { inScope } from "@/features/settings/branch-tree";
+import { amountDue } from "@/features/sales/payments";
 
 const kind = KINDS["sale-return"];
 const round = (value: number) => Math.round(value * 1000) / 1000;
+const REFUND_METHODS = ["Cash", "ABA / KHQR", "Card", "Bank transfer"];
 
 /** A sale line with how much of it can still be returned. */
 type ReturnLine = LineItem & { sold: number };
@@ -50,6 +53,7 @@ export function ReturnForm() {
       returns.rows.length,
     ),
     sale: "",
+    refundMethod: "Cash",
     shipping: 0,
     surcharge: 0,
     note: "",
@@ -63,21 +67,33 @@ export function ReturnForm() {
   /** Each sale line minus what earlier returns already took back. */
   const returnable = useMemo(() => {
     const result = new Map<string, ReturnLine[]>();
-    for (const sale of sales.rows) {
+    for (const saleRow of sales.rows) {
       const taken = new Map<string, number>();
       for (const row of returns.rows)
-        if (row.referenceTo === sale.reference)
+        if (row.referenceTo === saleRow.reference)
           for (const line of row.items)
             taken.set(
               line.productId,
               (taken.get(line.productId) ?? 0) + line.quantity,
             );
+      // Legacy or API sales can list the same product twice; returns take one
+      // line per product, so combine them first.
+      const grouped = new Map<string, { line: LineItem; quantity: number }>();
+      for (const line of saleRow.items) {
+        const existing = grouped.get(line.productId);
+        if (existing) {
+          existing.quantity = round(existing.quantity + line.quantity);
+          if (line.price < existing.line.price) existing.line = line;
+        } else {
+          grouped.set(line.productId, { line, quantity: line.quantity });
+        }
+      }
       result.set(
-        sale.reference,
-        sale.items.map((line) => {
-          const used = Math.min(taken.get(line.productId) ?? 0, line.quantity);
-          taken.set(line.productId, (taken.get(line.productId) ?? 0) - used);
-          const sold = round(line.quantity - used);
+        saleRow.reference,
+        [...grouped.entries()].map(([productId, { line, quantity }]) => {
+          const used = Math.min(taken.get(productId) ?? 0, quantity);
+          taken.set(productId, (taken.get(productId) ?? 0) - used);
+          const sold = round(quantity - used);
           return { ...line, sold, quantity: sold, returnStock: true };
         }),
       );
@@ -86,10 +102,11 @@ export function ReturnForm() {
   }, [sales.rows, returns.rows]);
 
   const sale = sales.rows.find((row) => row.reference === form.sale);
-  const { branch } = usePermissions();
+  const { branchNames } = usePermissions();
   const openSales = sales.rows.filter(
     (row) =>
-      (!branch || row.branch === branch) &&
+      inScope(branchNames, row.branch) &&
+      amountDue(row) <= 0 &&
       returnable.get(row.reference)?.some((line) => line.sold > 0),
   );
 
@@ -107,14 +124,23 @@ export function ReturnForm() {
     if (!hydrated || !preset || presetDone.current) return;
     presetDone.current = true;
     if (openSales.some((row) => row.reference === preset)) chooseSale(preset);
-    else
+    else {
+      const presetSale = sales.rows.find((row) => row.reference === preset);
       notify(
-        l([
-          "Everything in this sale has already been returned.",
-          "ទំនិញក្នុងការលក់នេះត្រឡប់អស់ហើយ។",
-        ]),
+        l(
+          presetSale && amountDue(presetSale) > 0
+            ? [
+                "Collect payment for this sale before returning goods.",
+                "សូមទទួលប្រាក់សងវិក្កយបត្រនេះឲ្យពេញលេញ មុននឹងត្រឡប់ទំនិញ។",
+              ]
+            : [
+                "Everything in this sale has already been returned.",
+                "ទំនិញក្នុងការលក់នេះត្រឡប់អស់ហើយ។",
+              ],
+        ),
         "error",
       );
+    }
     // Runs once, when the saved data is ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, preset]);
@@ -131,10 +157,20 @@ export function ReturnForm() {
   const counted = lines.filter((line) => line.quantity > 0);
   // Everything comes back: the refund is the money still paid on the sale, so
   // the 100 ៛ cash rounding charged at the till is returned as well (the same
-  // rule as SaleService::createReturn).
+  // rule as SaleService::createReturn). Check every returnable sale line, not
+  // only the rows still shown, so removing a row is not treated as complete.
+  const remaining = new Map<string, number>();
+  for (const line of (sale && returnable.get(sale.reference)) || []) {
+    if (line.sold > 0) remaining.set(line.productId, line.sold);
+  }
+  for (const line of counted) {
+    remaining.set(
+      line.productId,
+      round((remaining.get(line.productId) ?? 0) - line.quantity),
+    );
+  }
   const complete =
-    lines.length > 0 &&
-    lines.every((line) => round(line.quantity) >= round(line.sold));
+    remaining.size > 0 && [...remaining.values()].every((left) => left <= 0.0005);
   const returnAmount = complete
     ? Math.max(0, toNumber(sale?.paid) - toNumber(sale?.returned))
     : Math.max(0, total - discount + orderTax + shipping - surcharge);
@@ -142,6 +178,16 @@ export function ReturnForm() {
   function save() {
     if (!sale) {
       notify(l(["Select the sale first.", "សូមជ្រើសការលក់ជាមុនសិន។"]), "error");
+      return;
+    }
+    if (amountDue(sale) > 0) {
+      notify(
+        l([
+          "Collect payment for this sale before returning goods.",
+          "សូមទទួលប្រាក់សងវិក្កយបត្រនេះឱ្យពេញលេញ មុននឹងត្រឡប់ទំនិញ។",
+        ]),
+        "error",
+      );
       return;
     }
     if (!counted.length) {
@@ -169,6 +215,7 @@ export function ReturnForm() {
       balance: 0,
       paymentStatus: "paid",
       status: "completed",
+      refundMethod: form.refundMethod,
       note: form.note,
       createdBy: currentUsername(),
       ...(form.document ? { document: form.document } : {}),
@@ -181,11 +228,18 @@ export function ReturnForm() {
       })),
     );
     setRows("sales", (rows) =>
-      rows.map((row) =>
-        row.reference === sale.reference
-          ? { ...row, returned: toNumber(row.returned) + returnAmount }
-          : row,
-      ),
+      rows.map((row) => {
+        if (row.reference !== sale.reference) return row;
+        const returned = toNumber(row.returned) + returnAmount;
+        return {
+          ...row,
+          returned,
+          balance: Math.max(
+            0,
+            toNumber(row.grandTotal) - toNumber(row.paid) - returned,
+          ),
+        };
+      }),
     );
     notify(t.added);
     router.push(kind.listHref);
@@ -215,7 +269,14 @@ export function ReturnForm() {
               onChange={(event) => set({ date: event.target.value })}
             />
           </Field>
-          <Field label={t.saleReference} required>
+          <Field
+            label={t.saleReference}
+            required
+            hint={l([
+              "Only fully paid sales can be returned.",
+              "ការលក់ដែលបានបង់ពេញលេញតែប៉ុណ្ណោះអាចត្រឡប់បាន។",
+            ])}
+          >
             <Select
               ariaLabel={t.saleReference}
               required
@@ -243,6 +304,20 @@ export function ReturnForm() {
               className="form-control"
               value={form.reference}
               onChange={(event) => set({ reference: event.target.value })}
+            />
+          </Field>
+          <Field
+            label={l(["Refund Method", "ប្រភេទការសងប្រាក់វិញ"])}
+            required
+          >
+            <Select
+              ariaLabel={l(["Refund Method", "ប្រភេទការសងប្រាក់វិញ"])}
+              value={form.refundMethod}
+              options={REFUND_METHODS.map((method) => ({
+                value: method,
+                label: method,
+              }))}
+              onChange={(refundMethod) => set({ refundMethod })}
             />
           </Field>
           <Field label={t.shipping}>

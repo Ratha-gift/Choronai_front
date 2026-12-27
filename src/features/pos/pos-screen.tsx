@@ -14,6 +14,7 @@ import { Modal } from "@/components/ui/modal";
 import { Select, NativeSelect } from "@/components/ui/select";
 import { addRow, getRows, setRows, useCollection } from "@/data/collections";
 import { warehouseOfBranch } from "@/features/settings/branches";
+import { allowedProductIdsForWarehouse, areaForWarehouse } from "@/features/settings/branch-tree";
 import type { LineItem, Row, Transaction } from "@/data/types";
 import {
   adjustStock,
@@ -23,7 +24,7 @@ import {
   useProducts,
 } from "@/features/products/store";
 import type { Category, Product } from "@/features/products/types";
-import { usePosCatalog } from "@/features/products/pos-catalog";
+import { offlineCatalogPage, usePosCatalog } from "@/features/products/pos-catalog";
 import { activePrice, promotionActive } from "@/features/products/promotion";
 import { resources } from "@/features/resources";
 import {
@@ -33,6 +34,11 @@ import {
 import { getSetting, useSettings } from "@/features/settings/store";
 import { LOGO_KEY, NO_LOGO } from "@/features/settings/change-logo";
 import { categoryLabel, categoriesOf } from "@/features/products/labels";
+import {
+  normalizePlu,
+  parseWeightBarcode,
+  type ScaleRule,
+} from "@/features/scale/barcode";
 import { useLanguage } from "@/i18n";
 import {
   displayCurrency,
@@ -48,6 +54,8 @@ import {
   toNumber,
 } from "@/lib/format";
 import { useHydrated, useStored } from "@/lib/store";
+import { useSyncStatus } from "@/lib/sync";
+import { useOnline } from "@/lib/use-online";
 import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
@@ -56,9 +64,11 @@ import { branchReceipt } from "./branch-receipt";
 import { PinModal } from "./pin-modal";
 import { useOpenRegister } from "./register";
 import { CloseRegisterModal, OpenRegisterModal } from "./register-modals";
+import { effectivePriceGroup, inScope } from "@/features/settings/branch-tree";
 import {
   useCart,
   type CartAdjustments,
+  type ProductDiscount,
   type ProductDiscounts,
 } from "./use-cart";
 
@@ -86,7 +96,7 @@ type Panel =
   | null;
 
 /** Remounts once stored data is available so defaults come from settings. */
-export function PosPage() {
+export function PosPage({ onExit }: { onExit?: () => void } = {}) {
   const hydrated = useHydrated();
   const { can } = usePermissions();
   const { l } = useLanguage();
@@ -106,10 +116,10 @@ export function PosPage() {
         </Link>
       </section>
     );
-  return <PosScreen key={hydrated ? "stored" : "seed"} />;
+  return <PosScreen key={hydrated ? "stored" : "seed"} onExit={onExit} />;
 }
 
-function PosScreen() {
+function PosScreen({ onExit }: { onExit?: () => void }) {
   const { language, l, t } = useLanguage();
   const [pos, setPos] = useSettings("pos");
   // Deleting an order needs the shared POS PIN when one is set. Local/demo
@@ -157,6 +167,7 @@ function PosScreen() {
             "Set a POS PIN in Settings first. Deleting an order is locked without one.",
             "សូមកំណត់ PIN នៅក្នុងការកំណត់ជាមុន។ បើគ្មាន PIN មិនអាចលុបការកម្ម៉ង់បានទេ។",
           ]),
+          "error",
         );
       else run();
       return;
@@ -164,6 +175,15 @@ function PosScreen() {
     setPinRequest({ reason, run });
   };
   const [system] = useSettings("system");
+  // Settings → Scale: how the scale's weight labels are read at the till.
+  const [scale] = useSettings("scale");
+  const scaleRule: ScaleRule = {
+    enabled: scale.scaleEnabled === "enable",
+    prefix: String(scale.barcodePrefix ?? ""),
+    pluDigits: Number(scale.pluDigits) || 6,
+    weightDigits: Number(scale.weightDigits) || 5,
+    weightDecimals: Number(scale.weightDecimals) || 3,
+  };
   const [logo] = useStored(LOGO_KEY, NO_LOGO);
   const { products } = useProducts();
   const customers = useCollection("customers");
@@ -172,6 +192,7 @@ function PosScreen() {
   const users = useCollection("users");
   const currencies = useCollection("currencies");
   const branches = useCollection("branches");
+  const areaCatalogs = useCollection("areaCatalogs");
   const suspended = useCollection("suspendedSales");
   const sales = useCollection("sales");
   const session = useSession();
@@ -184,6 +205,26 @@ function PosScreen() {
     isCashier &&
     (Boolean(pin) || Boolean(pinHash) || Boolean(pos.hasPin));
   const router = useRouter();
+  const online = useOnline();
+  const { status: syncStatus } = useSyncStatus();
+  const offline = !online || syncStatus === "offline";
+  const stayOffline = () =>
+    notify(
+      l([
+        "Offline: the POS stays open until the connection returns.",
+        "អូហ្វឡាញ៖ ផ្ទាំងលក់នឹងនៅបើករហូតដល់មានការតភ្ជាប់វិញ។",
+      ]),
+      "info",
+    );
+  const exit =
+    onExit ??
+    (() => {
+      if (offline) {
+        stayOffline();
+        return;
+      }
+      router.push("/");
+    });
   const hydrated = useHydrated();
   const username = session?.username ?? "";
   // Cashiers sell inside an open register (shift); see register.ts.
@@ -198,9 +239,14 @@ function PosScreen() {
   const userBranch = String(
     users.rows.find((row) => row.username === username)?.branch ?? "",
   );
-  // Staff without "See all branches" sell from their branch's warehouse.
-  const { warehouse: ownWarehouse } = usePermissions();
+  // Staff without "See all branches" sell from a warehouse in their scope.
+  const { warehouse: ownWarehouse, warehouseNames } = usePermissions();
+  const lockedWarehouse =
+    warehouseNames !== null && warehouseNames.length === 1
+      ? warehouseNames[0]
+      : "";
   const [warehouse, setWarehouse] = useState(() => {
+    if (register?.warehouse) return register.warehouse;
     if (ownWarehouse) return ownWarehouse;
     const me = getRows("users").find((row) => row.username === username);
     const branch = String(me?.branch || pos.defaultBranch || "");
@@ -230,22 +276,71 @@ function PosScreen() {
   const rate =
     toNumber(currencies.rows.find((row) => row.code === "USD")?.rate) || 4100;
   const perPage = Math.max(6, toNumber(pos.displayProducts) || 30);
-  const warehouseId = String(
-    warehouses.rows.find((row) => row.name === warehouse)?.id ?? "",
+  const warehouseRow = warehouses.rows.find((row) => row.name === warehouse);
+  const warehouseId = String(warehouseRow?.id ?? "");
+  // Group-limited promotions follow the effective price group
+  // (Area catalog first, legacy warehouse value as fallback).
+  const priceGroup = effectivePriceGroup(
+    warehouseRow,
+    branches.rows,
+    areaCatalogs.rows,
   );
-  // Group-limited promotions only apply at warehouses in that price group.
-  const priceGroup = String(
-    warehouses.rows.find((row) => row.name === warehouse)?.priceGroup ?? "",
+  // Area-scoped promotions follow the shop's Level 3 Area.
+  const shopArea = areaForWarehouse(warehouseRow, branches.rows);
+  const areaId = shopArea ? String(shopArea.id) : undefined;
+  // Products a shop warehouse may sell: only those in its Area catalog.
+  const allowedIds = allowedProductIdsForWarehouse(
+    warehouseRow,
+    branches.rows,
+    areaCatalogs.rows,
   );
+  const allowedProducts = useMemo(
+    () =>
+      allowedIds
+        ? products.filter((product) =>
+            allowedIds.includes(String(product.id)),
+          )
+        : products,
+    [allowedIds, products],
+  );
+  const gridCategories = useMemo(
+    () => categoriesOf(allowedProducts),
+    [allowedProducts],
+  );
+  // A category chip from another warehouse falls back to "All".
+  const activeCategory =
+    category === "all" || gridCategories.includes(category) ? category : "all";
   // Products come from the database (Laravel) with an offline cache.
   const gridCatalog = usePosCatalog(
     gridFilter,
-    category,
+    activeCategory,
     page,
     perPage,
     warehouseId,
   );
-  const searchCatalog = usePosCatalog(search, "all", 0, 8, warehouseId);
+  const searchCatalog = usePosCatalog(search, "all", 0, 8, warehouseId, search.trim().length > 0);
+  const localGrid = useMemo(
+    () =>
+      offlineCatalogPage(
+        allowedProducts,
+        gridFilter,
+        activeCategory,
+        page,
+        perPage,
+      ),
+    [allowedProducts, gridFilter, activeCategory, page, perPage],
+  );
+  const localSearch = useMemo(
+    () => offlineCatalogPage(allowedProducts, search, "all", 0, 8),
+    [allowedProducts, search],
+  );
+  const gridOffline = !gridCatalog.online;
+  const gridProducts = gridOffline ? localGrid.products : gridCatalog.products;
+  const gridTotal = gridOffline ? localGrid.total : gridCatalog.total;
+  const searchOffline = gridOffline || !searchCatalog.online;
+  const searchProducts = searchOffline
+    ? localSearch.products
+    : searchCatalog.products;
   const allowOversell = system.overSelling !== "no";
   // Shop details for the receipt come from the selected branch record.
   const branchRow = branches.rows.find(
@@ -261,10 +356,16 @@ function PosScreen() {
     return () => clearInterval(timer);
   }, []);
 
-  const pages = Math.max(1, Math.ceil(gridCatalog.total / perPage));
-  useEffect(() => setPage(0), [category, gridFilter]);
+  const pages = Math.max(1, Math.ceil(gridTotal / perPage));
+  useEffect(() => setPage(0), [activeCategory, gridFilter, warehouseId]);
 
-  const matches = search.trim() ? searchCatalog.products : [];
+  const matches = search.trim()
+    ? allowedIds
+      ? searchProducts.filter((product) =>
+          allowedIds.includes(String(product.id)),
+        )
+      : searchProducts
+    : [];
 
   const memberMatches = useMemo(() => {
     const term = memberCode.trim().toLowerCase();
@@ -317,7 +418,7 @@ function PosScreen() {
       );
       return false;
     }
-    cart.add(product, quantity, priceGroup);
+    cart.add(product, quantity, priceGroup, areaId);
     return true;
   }
 
@@ -442,6 +543,12 @@ function PosScreen() {
       setMember(null);
   }
 
+  function resetCustomer() {
+    setMember(null);
+    setMemberCode("");
+    setCustomer(String(pos.defaultCustomer));
+  }
+
   async function cancelSale() {
     // Cashiers may cancel only when a PIN is set and entered.
     if (!cart.items.length || (isCashier && !pinRequired)) return;
@@ -449,9 +556,13 @@ function PosScreen() {
       "Cancel this sale and clear the cart?",
       "បោះបង់ការលក់នេះ ហើយសម្អាតកន្ត្រក?",
     ]);
+    const clear = () => {
+      cart.clear();
+      resetCustomer();
+    };
     // With a PIN, entering it is the confirmation.
-    if (pinRequired) withPin(question, cart.clear);
-    else if (await confirmAction(question)) cart.clear();
+    if (pinRequired) withPin(question, clear);
+    else if (await confirmAction(question)) clear();
   }
 
   function suspend() {
@@ -469,17 +580,26 @@ function PosScreen() {
       total: cart.totals.payable,
     });
     cart.clear();
+    resetCustomer();
     notify(l(["Sale suspended", "បានផ្អាកការលក់"]));
   }
 
   function resume(row: Row) {
-    cart.setItems(row.items as LineItem[]);
+    const items = row.items as LineItem[];
+    const discounts = Object.fromEntries(
+      items.map((line) => [
+        line.productId,
+        (line as LineItem & { productDiscount?: ProductDiscount })
+          .productDiscount ?? { percent: false, value: 0 },
+      ]),
+    );
+    cart.setItems(items);
     cart.setAdjustments(row.adjustments as CartAdjustments);
     cart.setProductDiscounts(
-      (row.productDiscounts as ProductDiscounts | undefined) ?? {},
+      (row.productDiscounts as ProductDiscounts | undefined) ?? discounts,
     );
-    setCustomer(String(row.customer));
-    setWarehouse(String(row.warehouse));
+    setCustomer(String(row.customer ?? ""));
+    setWarehouse(String(row.warehouse ?? warehouse));
     suspended.remove([row.id]);
     setPanel(null);
   }
@@ -496,12 +616,13 @@ function PosScreen() {
             "Membership card is missing or expired.",
             "កាតសមាជិកផុតកំណត់ ឬរកមិនឃើញ។",
           ]),
+          "error",
         );
         return;
       }
     }
     if (!register || register.status !== "open") {
-      notify(l(["Open a register first.", "សូមបើកវេនជាមុន។"]));
+      notify(l(["Open a register first.", "សូមបើកវេនជាមុន។"]), "error");
       return;
     }
     if (
@@ -516,6 +637,7 @@ function PosScreen() {
           "Select the branch that owns this warehouse.",
           "សូមជ្រើសសាខាដែលជាម្ចាស់ឃ្លាំងនេះ។",
         ]),
+        "error",
       );
       return;
     }
@@ -547,6 +669,7 @@ function PosScreen() {
           "Not enough stock in this branch and warehouse.",
           "ស្តុកក្នុងសាខា និងឃ្លាំងនេះមិនគ្រប់គ្រាន់។",
         ]),
+        "error",
       );
       return;
     }
@@ -662,6 +785,8 @@ function PosScreen() {
       );
     }
     setMember(null);
+    setMemberCode("");
+    setCustomer(String(pos.defaultCustomer));
     cart.clear();
     setPanel(null);
     notify(l(["Sale completed", "ការលក់បានបញ្ចប់"]));
@@ -678,13 +803,26 @@ function PosScreen() {
   const brandLogo = logo || DEFAULT_LOGO;
   const inCart = (id: string) =>
     cart.items.find((line) => line.productId === id)?.quantity ?? 0;
-  const from = gridCatalog.total ? page * perPage + 1 : 0;
-  const to = Math.min(gridCatalog.total, (page + 1) * perPage);
-  const gridCategories = useMemo(() => categoriesOf(products), [products]);
-  const visibleProducts = gridCatalog.products;
+  const from = gridTotal ? page * perPage + 1 : 0;
+  const to = Math.min(gridTotal, (page + 1) * perPage);
+  const visibleProducts = allowedIds
+    ? gridProducts.filter((product) =>
+        allowedIds.includes(String(product.id)),
+      )
+    : gridProducts;
 
   return (
-    <div className="pos">
+    <div
+      className="pos"
+      onClickCapture={(event) => {
+        if (!offline) return;
+        const link = (event.target as Element | null)?.closest?.("a[href]");
+        if (!link) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stayOffline();
+      }}
+    >
       <header className="pos-header">
         <Link href="/" className="pos-brand" title={t.dashboard}>
           <span className="pos-logo">
@@ -731,7 +869,13 @@ function PosScreen() {
               type="button"
               className="pos-nav-btn close-register"
               title={l(["Close Register", "បិទបញ្ជរ"])}
-              onClick={() => setPanel("close-register")}
+              onClick={() => {
+                if (offline) {
+                  stayOffline();
+                  return;
+                }
+                setPanel("close-register");
+              }}
             >
               <Icon name="lock" />
               <span>{l(["Close Register", "បិទបញ្ជរ"])}</span>
@@ -919,12 +1063,12 @@ function PosScreen() {
               <Select
                 className="grow"
                 ariaLabel={t.warehouse}
-                disabled={!!register || !!ownWarehouse}
+                disabled={!!register || !!lockedWarehouse}
                 value={warehouse}
                 onChange={setWarehouse}
                 searchPlaceholder={`${t.searchLabel}…`}
                 options={warehouses.rows
-                  .filter((row) => !ownWarehouse || row.name === ownWarehouse)
+                  .filter((row) => inScope(warehouseNames, row.name))
                   .map((row) => ({
                     value: String(row.name),
                     label: String(row.name),
@@ -949,21 +1093,46 @@ function PosScreen() {
               autoFocus
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && matches[0]) {
+                if (event.key !== "Enter") return;
+                const term = search.trim();
+                // An exact code match is a barcode scan: add it straight
+                // away. A name/partial search opens the product popup.
+                const scanned = matches.find(
+                  (product) =>
+                    String(product.sku).trim().toLowerCase() ===
+                    term.toLowerCase(),
+                );
+                if (scanned) {
                   event.preventDefault();
-                  // An exact code match is a barcode scan: add it straight
-                  // away. A name/partial search opens the product popup.
-                  const scanned = matches.find(
-                    (product) =>
-                      String(product.sku).trim().toLowerCase() ===
-                      search.trim().toLowerCase(),
+                  addToCart(scanned);
+                  return;
+                }
+                // A weight label from the scale: prefix + PLU + weight. The
+                // server cannot match that number to a product by itself.
+                const weighed = parseWeightBarcode(term, scaleRule);
+                if (weighed) {
+                  event.preventDefault();
+                  const target = [...allowedProducts, ...matches].find(
+                    (product) => normalizePlu(product.pluCode) === weighed.plu,
                   );
-                  if (scanned) {
-                    addToCart(scanned);
-                  } else {
-                    setSelectedProduct(matches[0]);
+                  if (!target) {
+                    notify(
+                      l([
+                        `No product has PLU ${weighed.plu}. Fill in its PLU in the product form.`,
+                        `គ្មានទំនិញមាន PLU ${weighed.plu} ទេ។ សូមបំពេញ PLU ក្នុងទម្រង់ទំនិញ។`,
+                      ]),
+                      "error",
+                    );
                     setSearch("");
+                    return;
                   }
+                  if (addLine(target, weighed.weight)) setSearch("");
+                  return;
+                }
+                if (matches[0]) {
+                  event.preventDefault();
+                  setSelectedProduct(matches[0]);
+                  setSearch("");
                 }
               }}
             />
@@ -981,12 +1150,22 @@ function PosScreen() {
                         }}
                       >
                         {product.sku} - {product.name}{" "}
-                        {promotionActive(product, undefined, priceGroup) ? (
+                        {promotionActive(
+                          product,
+                          undefined,
+                          priceGroup,
+                          areaId,
+                        ) ? (
                           <>
                             <s>{formatMoney(product.price)}</s>{" "}
                             <b>
                               {formatMoney(
-                                activePrice(product, undefined, priceGroup),
+                                activePrice(
+                                  product,
+                                  undefined,
+                                  priceGroup,
+                                  areaId,
+                                ),
                               )}
                             </b>
                           </>
@@ -1260,7 +1439,7 @@ function PosScreen() {
               <div className="pos-filter-cats">
                 <button
                   type="button"
-                  className={category === "all" ? "active" : ""}
+                  className={activeCategory === "all" ? "active" : ""}
                   onClick={() => setCategory("all")}
                 >
                   {l(["All", "ទាំងអស់"])}
@@ -1269,7 +1448,7 @@ function PosScreen() {
                   <button
                     key={item}
                     type="button"
-                    className={category === item ? "active" : ""}
+                    className={activeCategory === item ? "active" : ""}
                     onClick={() => setCategory(item)}
                   >
                     {categoryLabel(item, language)}
@@ -1277,11 +1456,11 @@ function PosScreen() {
                 ))}
               </div>
             </div>
-            {!gridCatalog.online && (
+            {gridOffline && (
               <p className="cart-empty" role="status">
                 {l([
-                  "Offline. Only products already cached on this device are available.",
-                  "ក្រៅបណ្ដាញ។ អាចប្រើបានតែទំនិញដែលបាន cache ក្នុងឧបករណ៍នេះរួចប៉ុណ្ណោះ។",
+                  "Offline. Showing products saved on this device.",
+                  "ក្រៅបណ្ដាញ។ បង្ហាញទំនិញដែលបានរក្សាទុកក្នុងឧបករណ៍នេះ។",
                 ])}
               </p>
             )}
@@ -1349,13 +1528,18 @@ function PosScreen() {
                     <span className="pos-card-info">
                       <span className="pos-card-name">{product.name}</span>
                       <span className="pos-card-price">
-                        {promotionActive(product, undefined, priceGroup) && (
+                        {promotionActive(
+                          product,
+                          undefined,
+                          priceGroup,
+                          areaId,
+                        ) && (
                           <s className="pos-card-old-price">
                             {formatMoney(product.price)}
                           </s>
                         )}{" "}
                         {formatMoney(
-                          activePrice(product, undefined, priceGroup),
+                          activePrice(product, undefined, priceGroup, areaId),
                         )}
                         {WEIGHT_UNITS.includes(productUnit(product))
                           ? `/${productUnit(product)}`
@@ -1375,7 +1559,7 @@ function PosScreen() {
             {pages > 1 && (
               <div className="pos-pager">
                 <span>
-                  {from}–{to} / {gridCatalog.total}
+                  {from}–{to} / {gridTotal}
                 </span>
                 <div>
                   <button
@@ -1417,6 +1601,7 @@ function PosScreen() {
             cart={cart}
             rate={rate}
             priceGroup={priceGroup}
+            areaId={areaId}
             onAdd={(quantity, productDiscount) => {
               if (!addLine(selectedProduct, quantity)) return false;
               cart.setProductDiscount(selectedProduct.id, productDiscount);
@@ -1433,7 +1618,7 @@ function PosScreen() {
           username={username}
           warehouse={warehouse}
           rate={rate}
-          onCancel={() => router.push("/")}
+          onCancel={exit}
         />
       )}
       {panel === "close-register" && register && (
@@ -1442,10 +1627,15 @@ function PosScreen() {
           rate={rate}
           onClose={() => setPanel(null)}
           onClosed={() => {
-            setLeaving(true);
             setPanel(null);
             notify(l(["Register closed", "បានបិទបញ្ជរ"]));
-            router.push("/");
+            if (offline) {
+              setLeaving(false);
+              stayOffline();
+              return;
+            }
+            setLeaving(true);
+            exit();
           }}
         />
       )}
@@ -1511,8 +1701,8 @@ function PosScreen() {
               <tbody>
                 {suspended.rows.map((row) => (
                   <tr key={row.id}>
-                    <td>{formatDate(row.date, true)}</td>
-                    <td>{String(row.customer)}</td>
+                    <td>{formatDate(row.date ?? row.created_at, true)}</td>
+                    <td>{String(row.customer ?? "")}</td>
                     <td className="align-center">
                       {(row.items as LineItem[]).length}
                     </td>
@@ -1813,6 +2003,7 @@ function ProductSalePanel({
   cart,
   rate,
   priceGroup,
+  areaId,
   onAdd,
 }: {
   product: Product | null;
@@ -1820,6 +2011,8 @@ function ProductSalePanel({
   rate: number;
   /** Warehouse price group; group-limited promotions only apply here. */
   priceGroup?: string;
+  /** Shop Level 3 Area; Area promotions only apply here. */
+  areaId?: string;
   /** productDiscount: a percentage, or riel off this line. */
   onAdd: (
     quantity: number,
@@ -1850,7 +2043,9 @@ function ProductSalePanel({
   const [replaceOnNextKey, setReplaceOnNextKey] = useState(true);
   const unit = product ? productUnit(product) : "";
   const quantityValue = toNumber(quantity);
-  const unitPrice = product ? activePrice(product, undefined, priceGroup) : 0;
+  const unitPrice = product
+    ? activePrice(product, undefined, priceGroup, areaId)
+    : 0;
   const qty = Math.max(0, quantityValue);
   const typedDiscount = Math.max(0, toNumber(productDiscount));
   // The discount is taken off the original unit price, never off the small

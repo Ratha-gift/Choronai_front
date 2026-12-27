@@ -36,8 +36,29 @@ export type FieldDef = {
     labelField?: string;
     /** Offer only the rows this passes; `values` are the form's current values. */
     filter?: (row: Row, values: Record<string, string | number>) => boolean;
+    /** Show just the label as the option text (no "label — value"). */
+    plainLabel?: boolean;
   };
   default?: string | number | ((rows: Row[]) => string | number);
+  /** Show this field only while the condition matches the form's current values. */
+  showIf?: (values: Record<string, string | number>, record?: Row) => boolean;
+  /** Show the value without letting it be edited (the saved value is kept). */
+  readOnly?:
+    | boolean
+    | ((values: Record<string, string | number>, record?: Row) => boolean);
+  /** Content shown instead of the raw value (used with readOnly). */
+  display?: (
+    values: Record<string, string | number>,
+    record?: Row,
+  ) => ReactNode;
+  /** Small badge shown beside the read-only display value. */
+  badge?:
+    | Label
+    | ((values: Record<string, string | number>, record?: Row) => Label);
+  /** Note under the control explaining where the value comes from. */
+  hint?:
+    | Label
+    | ((values: Record<string, string | number>, record?: Row) => Label);
   full?: boolean;
 };
 
@@ -76,11 +97,24 @@ export type ResourceDef = {
   editHref?: (row: Row) => string;
   rowActions?: "menu" | "icons";
   /** Text of the details row action; defaults to "Details". */
-  detailsLabel?: Label;
+  detailsLabel?:
+    | Label
+    | ((row: Row, l: (label: Label) => string) => string);
   /** Title of the details modal; defaults to "<noun> details". */
   detailsTitle?: (row: Row, l: (label: Label) => string) => ReactNode;
+  /** Width of the details modal; defaults to "lg". */
+  detailsSize?: "sm" | "md" | "lg" | "xl";
+  /** Show the details action only for rows that have one. */
+  showDetails?: (row: Row) => boolean;
   /** Body of the "details" modal; `close` closes it (e.g. after saving). */
-  details?: (row: Row, controls: { close: () => void }) => ReactNode;
+  details?: (
+    row: Row,
+    controls: {
+      close: () => void;
+      /** Open the Add form with some fields already filled in. */
+      openAdd?: (preset?: Record<string, string | number>) => void;
+    },
+  ) => ReactNode;
   /** Extra items for the Actions menu. */
   menuItems?: (
     row: Row,
@@ -89,6 +123,8 @@ export type ResourceDef = {
       l: (label: Label) => string;
       /** The user's own branch, or null when they see all branches. */
       branch: string | null;
+      /** Every branch name in the user's scope, or null for all branches. */
+      branchNames: string[] | null;
     },
   ) => MenuItem[];
   initialSort?: { key: string; desc?: boolean };
@@ -98,6 +134,10 @@ export type ResourceDef = {
     dateKey: string;
     alwaysShow?: (record: Record<string, unknown>) => boolean;
   };
+  /** Order rows before showing them (e.g. tree order, parent before children). */
+  orderRows?: (rows: Row[]) => Row[];
+  /** Indent the first column by the row's tree depth. */
+  indentOf?: (row: Row, allRows: Row[]) => number;
   headerGroups?: HeaderGroup[];
   formColumns?: 1 | 2 | 3;
   canEdit?: boolean;

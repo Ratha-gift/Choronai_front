@@ -1,5 +1,7 @@
+import { isSellingBranch } from "./branch-tree";
 import type { Label } from "@/i18n";
 import type { CollectionName } from "@/data/collections";
+import type { Row } from "@/data/types";
 
 export type SettingField = {
   key: string;
@@ -7,7 +9,11 @@ export type SettingField = {
   type?: "text" | "number" | "select" | "password" | "email" | "money";
   /** Static options [value, label]; or `collection` to list records. */
   options?: [string, Label][];
-  collection?: { name: CollectionName; field: string };
+  collection?: {
+    name: CollectionName;
+    field: string;
+    filter?: (row: Row) => boolean;
+  };
   default: string | number;
   required?: boolean;
 };
@@ -122,7 +128,11 @@ export const SYSTEM_SECTIONS: SettingSection[] = [
       ),
       f("defaultBranch", "Default Branch", "សាខាលំនាំដើម", "Central", {
         type: "select",
-        collection: { name: "branches", field: "name" },
+        collection: {
+          name: "branches",
+          field: "name",
+          filter: (row) => isSellingBranch(row),
+        },
       }),
       f(
         "defaultPaymentTerm",
@@ -453,7 +463,11 @@ export const POS_SECTIONS: SettingSection[] = [
       }),
       f("defaultBranch", "Default Branch", "សាខាលំនាំដើម", "Central", {
         type: "select",
-        collection: { name: "branches", field: "name" },
+        collection: {
+          name: "branches",
+          field: "name",
+          filter: (row) => isSellingBranch(row),
+        },
       }),
       f(
         "defaultCustomer",
@@ -588,6 +602,35 @@ export const POS_SECTIONS: SettingSection[] = [
     fields: [
       yesNo("aba", "ABA PayWay", "ABA PayWay", "no"),
       yesNo("bakong", "Bakong KHQR", "បាគង KHQR", "no"),
+    ],
+  },
+];
+
+// Settings → Scale. The barcode rule is read by the POS (weight labels) and
+// by the scale bridge; keys are camelCase like the other settings stores.
+export const SCALE_SECTIONS: SettingSection[] = [
+  {
+    id: "barcode",
+    legend: ["Weight label barcode", "បារកូដ Label ទម្ងន់"],
+    note: [
+      "The label the scale prints carries the PLU and the weight: prefix + PLU + weight (+ EAN-13 check digit). The POS reads this same rule, finds the product by PLU and uses the weight as the quantity.",
+      "Label ដែលជញ្ជីងបោះពុម្ពមាន PLU និងទម្ងន់៖ បុព្វបទ + PLU + ទម្ងន់ (+ ខ្ទង់ត្រួត EAN-13)។ POS អានវិធានដូចគ្នា រកទំនិញតាម PLU ហើយយកទម្ងន់ជាបរិមាណ។",
+    ],
+    fields: [
+      toggle("scaleEnabled", "Scale labels", "Label ជញ្ជីង", "disable"),
+      f("barcodePrefix", "Barcode prefix", "បុព្វបទបារកូដ", "22"),
+      f("pluDigits", "PLU digits", "ខ្ទង់ PLU", "6", {
+        type: "select",
+        options: opts("4", "5", "6"),
+      }),
+      f("weightDigits", "Weight digits", "ខ្ទង់ទម្ងន់", "5", {
+        type: "select",
+        options: opts("4", "5", "6"),
+      }),
+      f("weightDecimals", "Weight decimals", "ខ្ទង់ទសភាគទម្ងន់", "3", {
+        type: "select",
+        options: opts("2", "3"),
+      }),
     ],
   },
 ];

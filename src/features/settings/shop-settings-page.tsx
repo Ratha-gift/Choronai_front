@@ -6,6 +6,7 @@ import { Icon, type IconName } from "@/components/icons";
 import { useCollection } from "@/data/collections";
 import { LOGO_KEY, NO_LOGO } from "@/features/settings/change-logo";
 import { usePermissions } from "@/features/settings/permissions";
+import { sellingBranches } from "@/features/settings/branch-tree";
 import { useSettings } from "@/features/settings/store";
 import { useLanguage, type Label } from "@/i18n";
 import { useStored } from "@/lib/store";
@@ -144,7 +145,7 @@ export function ShopSettingsPage() {
         >
           <table className="shop-table">
             <tbody>
-              {branches.map((branch) => (
+              {sellingBranches(branches).map((branch) => (
                 <tr key={branch.id}>
                   <th>{String(branch.name)}</th>
                   <td>{String(branch.warehouse || "—")}</td>

@@ -56,7 +56,12 @@ export function useCart(cashier: string) {
     NO_DISCOUNTS,
   );
 
-  const add = (product: Product, quantity = 1, priceGroup?: string) =>
+  const add = (
+    product: Product,
+    quantity = 1,
+    priceGroup?: string,
+    areaId?: string,
+  ) =>
     setItems((old) =>
       old.some((line) => line.productId === product.id)
         ? old.map((line) =>
@@ -72,7 +77,7 @@ export function useCart(cashier: string) {
               name: product.name,
               unit: productUnit(product),
               quantity,
-              price: activePrice(product, undefined, priceGroup),
+              price: activePrice(product, undefined, priceGroup, areaId),
               // The cost of the day, so old reports keep their profit.
               cost: productCost(product),
             },

@@ -7,7 +7,47 @@ import {
 import { makeId } from "@/lib/format";
 import { readStored } from "@/lib/store";
 import { currentUsername, prepareUser, type UserError } from "@/lib/auth";
+import {
+  isSellingBranch,
+  sellingBranchIds,
+} from "@/features/settings/branch-tree";
 import type { Row } from "@/data/types";
+
+/** Branch ids a branch-limited manager may assign users to (null = all). */
+function managerBranchScopeIds(): string[] | null {
+  const branches = getRows("branches");
+  const me = getRows("users").find(
+    (row) => String(row.username ?? "") === currentUsername(),
+  );
+  if (!me) return null;
+  const group = getRows("userGroups").find(
+    (row) =>
+      row.id === me.groupId ||
+      String(row.description ?? "") === String(me.group ?? "") ||
+      String(row.name ?? "") === String(me.group ?? ""),
+  );
+  if (String(group?.name ?? me.group ?? "").toLowerCase() === "owner")
+    return null;
+  const saved = readStored<GroupPermissionMap>(PERMISSIONS_KEY, {});
+  const permissions = group ? (saved[String(group.id)] ?? {}) : {};
+  if (permissions["branches.all"]) return null;
+  const ticks = Object.entries(permissions)
+    .filter(
+      ([key, on]) =>
+        on && key.startsWith("branches.") && key !== "branches.all",
+    )
+    .map(([key]) => key.slice("branches.".length));
+  if (ticks.length) return sellingBranchIds(ticks, branches);
+  const ownBranch = String(me.branch ?? "")
+    .trim()
+    .toLowerCase();
+  if (!ownBranch) return null;
+  const own = branches.find(
+    (row) =>
+      String(row.name ?? "").trim().toLowerCase() === ownBranch,
+  );
+  return own ? sellingBranchIds([String(own.id)], branches) : [];
+}
 
 const USER_ERRORS: Record<UserError, Label> = {
   usernameTaken: [
@@ -24,8 +64,7 @@ const USER_ERRORS: Record<UserError, Label> = {
   ],
 };
 
-const USER_SAVE_ERRORS = {
-  forbidden: [
+const USER_SAVE_ERRORS = {  forbidden: [
     "You do not have permission to change this account.",
     "អ្នកគ្មានសិទ្ធិកែគណនីនេះទេ។",
   ],
@@ -172,6 +211,7 @@ export const recordResources: ResourceDef[] = [
     noun: ["Reward", "រង្វាន់"],
     icon: "filter",
     columns: [
+      col("image", "Image", "រូបភាព", "image", { sortable: false, width: 70 }),
       col("code", "Code", "កូដ", undefined, { align: "center" }),
       col("name", "Name", "ឈ្មោះ", undefined, { align: "center" }),
       col("type", "Type", "ប្រភេទ", undefined, { align: "center" }),
@@ -184,6 +224,11 @@ export const recordResources: ResourceDef[] = [
         default: (rows) => `RW${String(rows.length + 1).padStart(3, "0")}`,
       }),
       required("name", "Name", "ឈ្មោះ"),
+      field("image", "Image", "រូបភាព", {
+        type: "image",
+        imageFolder: "products",
+        full: true,
+      }),
       required("type", "Type", "ប្រភេទ", {
         type: "select",
         options: [
@@ -346,19 +391,28 @@ export const recordResources: ResourceDef[] = [
           name: "branches",
           field: "name",
           filter: (row, values) => {
+            if (isSellingBranch(row) === false) return false;
+            const managerScope = managerBranchScopeIds();
+            if (managerScope !== null && !managerScope.includes(String(row.id)))
+              return false;
             const group = getRows("userGroups").find(
               (candidate) =>
                 String(candidate.description ?? "") === String(values.group ?? ""),
             );
             if (!group) return true;
             const saved = readStored<GroupPermissionMap>(PERMISSIONS_KEY, {});
-            const ticks = Object.entries(saved[String(group.id)] ?? {})
+            const permissions = saved[String(group.id)] ?? {};
+            if (permissions["branches.all"]) return true;
+            const ticks = Object.entries(permissions)
               .filter(
                 ([key, on]) =>
                   on && key.startsWith("branches.") && key !== "branches.all",
               )
               .map(([key]) => key.slice("branches.".length));
-            return !ticks.length || ticks.includes(String(row.id));
+            if (!ticks.length) return true;
+            return sellingBranchIds(ticks, getRows("branches")).includes(
+              String(row.id),
+            );
           },
         },
       }),

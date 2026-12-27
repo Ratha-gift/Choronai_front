@@ -48,13 +48,15 @@ const empty = (product: Product): Movement => ({
 
 /** Everything the reports need, computed once from the stored records. */
 export function useReportData() {
-  // Users without "See all branches" get their branch's records and the
-  // stock of its warehouse only.
-  const { branch, warehouse } = usePermissions();
+  // Users without "See all branches" get only their scope's records and the
+  // stock of its warehouses.
+  const { branchNames, warehouseNames } = usePermissions();
   const mine = (rows: Transaction[]) =>
-    branch ? rows.filter((row) => row.branch === branch) : rows;
+    branchNames === null
+      ? rows
+      : rows.filter((row) => branchNames.includes(String(row.branch ?? "")));
   const all = useProducts().products;
-  const inWarehouse = useWarehouseStock(warehouse ?? "");
+  const inWarehouse = useWarehouseStock(warehouseNames);
   const products = useMemo(
     () =>
       inWarehouse

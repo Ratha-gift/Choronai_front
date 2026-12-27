@@ -20,6 +20,7 @@ import {
 } from "@/lib/format";
 import { createSignal } from "@/lib/signal";
 import { notify } from "@/lib/toast";
+import { canPerform } from "@/lib/permissions";
 
 /** Which payment dialog is open; mounted once in the workspace shell. */
 type PaymentDialog = { kind: "view" | "add"; saleId: string } | null;
@@ -50,6 +51,15 @@ export const amountDue = (sale: Transaction) =>
     toNumber(sale.grandTotal) - toNumber(sale.paid) - toNumber(sale.returned),
   );
 
+/** The headline shown on the receipt and filters for a list of payments. */
+export function paymentMethodOf(payments: Payment[]) {
+  const methods = [
+    ...new Set(payments.map((payment) => payment.method).filter(Boolean)),
+  ];
+  if (!methods.length) return "Not yet paid";
+  return methods.length === 1 ? methods[0] : "Mixed";
+}
+
 export function PaymentDialogs() {
   const dialog = usePaymentDialog();
   const sales = useCollection<Transaction>("sales").rows;
@@ -73,9 +83,12 @@ function ViewPayments({
   const { l, t } = useLanguage();
   const payments = salePayments(sale);
   // Who may change how a payment was taken (Cash → QR, …): the owner for any
-  // sale, a staff member only for their own sale. The amount never changes —
-  // only the method.
-  const mayEdit = isOwner() || sale.createdBy === currentUsername();
+  // sale, a staff member only for their own sale and only with a permission
+  // the server accepts. The amount never changes — only the method.
+  const mayAdd = canPerform("sales.payments");
+  const mayEdit =
+    (isOwner() || sale.createdBy === currentUsername()) &&
+    (canPerform("sales.pos") || canPerform("sales.payments"));
   const methodOptions = (current: string) =>
     (METHODS.includes(current) ? METHODS : [current, ...METHODS]).map(
       (method) => ({ value: method, label: method }),
@@ -91,10 +104,7 @@ function ViewPayments({
         return {
           ...record,
           payments: next,
-          // One-payment sales carry the method on the sale too (receipts,
-          // filters); a split sale keeps its "Mixed" headline.
-          paymentMethod:
-            next.length === 1 ? next[0].method : record.paymentMethod,
+          paymentMethod: paymentMethodOf(next),
         };
       }),
     );
@@ -107,7 +117,8 @@ function ViewPayments({
       size="lg"
       title={`${l(["View Payments", "មើលការទូទាត់"])} (${l(["Sale", "ការលក់"])} ${sale.reference})`}
       footer={
-        amountDue(sale) > 0 && (
+        amountDue(sale) > 0 &&
+        mayAdd && (
           <button
             type="button"
             className="btn btn-primary"
@@ -220,11 +231,16 @@ function AddPayment({
         const record = row as Transaction;
         const paid = toNumber(record.paid) + amount;
         const owed = toNumber(record.grandTotal) - toNumber(record.returned);
+        const payments = [...salePayments(record), payment];
         return {
           ...record,
-          payments: [...salePayments(record), payment],
+          payments,
           paid,
-          balance: toNumber(record.grandTotal) - paid,
+          balance: Math.max(
+            0,
+            toNumber(record.grandTotal) - paid - toNumber(record.returned),
+          ),
+          paymentMethod: paymentMethodOf(payments),
           paymentStatus: paid >= owed ? "paid" : "partial",
         };
       }),

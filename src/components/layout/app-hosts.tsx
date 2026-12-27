@@ -9,7 +9,8 @@ import {
   readStored,
   writeStored,
 } from "@/lib/store";
-import { connectWorkspace, refreshWorkspace } from "@/lib/sync";
+import { connectWorkspace, pollWorkspace, refreshWorkspace } from "@/lib/sync";
+import { claimTabLeader, releaseTabLeader } from "@/lib/sync-tabs";
 import type { Session } from "@/lib/auth";
 import { SyncStatus } from "./sync-status";
 import { IdleLogout } from "./idle-logout";
@@ -40,17 +41,31 @@ export function AppHosts() {
     initialization ??= initialize();
     // A hidden tab polls nothing: it refreshes once as soon as it is shown
     // again, so the data is never older than one interval when it matters.
+    // The poll and the reconnect hand-over are coordinated across the tabs of
+    // this browser (src/lib/sync-tabs.ts), so only one of them asks the server.
     const tick = () => {
-      if (!document.hidden) void refreshWorkspace();
+      if (!document.hidden) pollWorkspace(false);
     };
+    const shown = () => {
+      if (document.hidden) {
+        releaseTabLeader();
+        return;
+      }
+      // A tab that was hidden may have missed shared answers; catch it up.
+      claimTabLeader();
+      void refreshWorkspace();
+    };
+    const online = () => pollWorkspace(true);
+    const leave = () => releaseTabLeader();
     const timer = setInterval(tick, 15_000);
-    const online = () => void refreshWorkspace();
     window.addEventListener("online", online);
-    document.addEventListener("visibilitychange", tick);
+    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("pagehide", leave);
     return () => {
       clearInterval(timer);
       window.removeEventListener("online", online);
-      document.removeEventListener("visibilitychange", tick);
+      document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("pagehide", leave);
     };
   }, []);
   useEffect(() => {
@@ -84,6 +99,8 @@ function ToastHost() {
     if (el.matches(":popover-open")) el.hidePopover();
     el.showPopover();
   }, [toast]);
+  const icon =
+    toast?.kind === "error" ? "alert" : toast?.kind === "info" ? "info" : "check";
   return (
     <div
       ref={ref}
@@ -95,7 +112,7 @@ function ToastHost() {
       {toast && (
         <>
           <span className="toast-icon">
-            <Icon name={toast.kind === "error" ? "alert" : "check"} size={16} />
+            <Icon name={icon} size={16} />
           </span>
           <span>{toast.text}</span>
         </>

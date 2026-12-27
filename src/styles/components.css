@@ -260,6 +260,16 @@ textarea.form-control {
   color: var(--muted);
   font-size: 11.5px;
 }
+.form-field-static {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 0;
+  font-weight: 600;
+  line-height: 1.4;
+}
 .fieldset {
   margin: 0 0 22px;
   padding: 10px 16px 18px;
@@ -415,6 +425,15 @@ input[type="checkbox"] {
   padding: 6px;
   border: 1px solid #ddd;
   vertical-align: middle;
+}
+/* Tree lists (Settings → Branches) read left-aligned so indentation shows. */
+.data-table td.tree-cell {
+  text-align: left !important;
+}
+.tree-mark {
+  margin-right: 6px;
+  color: #8a97a8;
+  font-size: 13px;
 }
 .data-table tbody tr:nth-child(odd) {
   background: #f9f9f9;
@@ -866,6 +885,20 @@ input[type="checkbox"] {
   background: #e7f6ec;
   color: #1e8e4a;
 }
+/* Green = done, blue = notice, red = not done (see notify()). */
+.toast.success {
+  border-color: #bfe3cd;
+}
+.toast.info {
+  border-color: #c4d9f7;
+}
+.toast.info .toast-icon {
+  background: #e8f1fd;
+  color: #1a63c7;
+}
+.toast.error {
+  border-color: #f3c4c4;
+}
 .toast.error .toast-icon {
   background: #fdecec;
   color: #d93025;
@@ -919,11 +952,45 @@ input[type="checkbox"] {
 }
 .sync-notice {
   position: fixed;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2000;
-  max-width: 440px;
+  top: 72px;
+  right: 16px;
+  z-index: 900;
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.sync-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px 6px 9px;
+  background: #fff;
+  color: #172b4d;
+  border: 1px solid #d6deeb;
+  border-left: 3px solid #1a63c7;
+  border-radius: 999px;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 12%);
+  font-size: 13px;
+  line-height: 1.3;
+  pointer-events: auto;
+}
+.sync-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sync-pill-close {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 0 4px;
+  color: #6b778c;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.sync-pill-close:hover {
+  color: #172b4d;
 }
 .sync-panel {
   position: relative;
@@ -959,6 +1026,66 @@ input[type="checkbox"] {
   padding: 20px;
   max-width: 620px;
   box-shadow: 0 4px 20px rgb(0 0 0 / 15%);
+}
+/* Blue = a notice; red = a refused change; amber = signed out. */
+.sync-panel.info {
+  border-top: 4px solid #1a63c7;
+}
+.sync-panel.danger {
+  border-top: 4px solid #d93025;
+}
+.sync-panel.warn {
+  border-top: 4px solid #d97706;
+}
+.sync-panel strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.sync-panel-ico {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+.sync-panel.info .sync-panel-ico {
+  background: #e8f1fd;
+  color: #1a63c7;
+}
+.sync-pill .sync-panel-ico {
+  width: 20px;
+  height: 20px;
+  background: #e8f1fd;
+  color: #1a63c7;
+}
+.sync-panel.danger .sync-panel-ico {
+  background: #fdecec;
+  color: #d93025;
+}
+.sync-panel.warn .sync-panel-ico {
+  background: #fef4e6;
+  color: #b45309;
+}
+.sync-reason {
+  display: block;
+  margin-top: 10px;
+  color: #172b4d;
+}
+.sync-raw {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-word;
+}
+.sync-panel p {
+  margin: 6px 0;
+}
+.sync-panel .button-row {
+  margin-top: 14px;
 }
 
 

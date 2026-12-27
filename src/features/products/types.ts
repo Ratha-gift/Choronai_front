@@ -25,6 +25,18 @@ export type PriceGroupPrice = {
   price: number;
 };
 
+export type Promotion = {
+  /** Promotion price, riel. */
+  price: number;
+  /** YYYY-MM-DD, inclusive; null/empty = open-ended. */
+  start?: string | null;
+  end?: string | null;
+  /** Price group name; null = every price group. */
+  group?: string | null;
+  /** Level 3 Area branch id; null = every Area. */
+  branchId?: string | null;
+};
+
 export type Product = {
   id: string;
   name: string;
@@ -33,6 +45,8 @@ export type Product = {
   price: number;
   image: string;
   sku: string;
+  /** Label scale number printed on weight labels (digits only). */
+  pluCode?: string | null;
   updatedAt: string | null;
   // Added after the first release; older saved products may not have them.
   cost?: number;
@@ -50,13 +64,16 @@ export type Product = {
   purchaseUnit?: string;
   /** Extra charge added on top of the price (packaging ...), riel. */
   additional?: number;
-  /** Null/empty group = every price group. */
-  promotion?: {
-    price: number;
-    start: string;
-    end: string;
-    group?: string | null;
-  } | null;
+  /**
+   * Legacy single promotion, kept for old saved rows and the promo_* columns.
+   * New saves also write `promotions`; an array (even []) takes priority.
+   */
+  promotion?: Promotion | null;
+  /**
+   * Promotions with their own scope. `branchId` is a Level 3 Area id,
+   * `group` a non-Area price group, and both empty every shop.
+   */
+  promotions?: Promotion[] | null;
   gallery?: string[];
   customFields?: string[];
   details?: string;

@@ -13,12 +13,16 @@ import {
   rielDue,
   toNumber,
 } from "@/lib/format";
+import {
+  payingTotal,
+  splitPayment,
+  toUsd,
+  withinCent,
+  type PayRow,
+  type PaymentPart,
+} from "./payment-math";
 
-/** One way the customer pays (Add More Payments adds rows). */
-type PayRow = { method: string; riel: number; usd: number };
-
-/** Part of the sale paid by one method, in riel. */
-export type PaymentPart = { method: string; amount: number };
+export type { PaymentPart };
 
 export type Payment = {
   date: string;
@@ -39,9 +43,6 @@ export type Payment = {
 
 /** Quick Cash notes in US dollars, as in WeERP. */
 const QUICK_CASH = [10, 20, 50, 100, 500, 1000, 5000];
-/** Riel as dollars, rounded up to the cent so paying it never falls short. */
-const toUsd = (riel: number, rate: number) =>
-  riel > 0 ? Math.ceil((riel / rate) * 100 - 1e-6) / 100 : 0;
 export const METHODS = [
   "Cash",
   "ABA / KHQR",
@@ -52,31 +53,6 @@ export const METHODS = [
 ];
 /** Credit sale: nothing is paid now (the customer pays later). */
 export const NOT_PAID = "Not yet paid";
-
-/**
- * Applies what was handed over to the sale: the rows in order, each up to
- * what is still owed, with any change taken from the cash rows.
- */
-function splitPayment(rows: PayRow[], rate: number, payable: number) {
-  const value = (row: PayRow) => toNumber(row.riel) + toNumber(row.usd) * rate;
-  let owed = payable;
-  const parts: PaymentPart[] = [];
-  // Non-cash first: card and bank payments are exact, cash gives change.
-  const ordered = [
-    ...rows.filter((row) => row.method !== "Cash"),
-    ...rows.filter((row) => row.method === "Cash"),
-  ];
-  for (const row of ordered) {
-    // Stored amounts are whole riel: a dollar row at 4,150 gives decimals.
-    const amount = Math.round(Math.min(value(row), owed));
-    if (amount <= 0) continue;
-    owed -= amount;
-    const same = parts.find((part) => part.method === row.method);
-    if (same) same.amount += amount;
-    else parts.push({ method: row.method, amount });
-  }
-  return parts;
-}
 
 export function PaymentModal({
   open,
@@ -115,18 +91,16 @@ export function PaymentModal({
     toNumber(rows[0].usd) === 0 &&
     toNumber(rows[0].riel) > 0;
   const due = round ? rielDue(payable) : payable;
-  const paying = notPaid
-    ? 0
-    : rows.reduce(
-        (sum, row) => sum + toNumber(row.riel) + toNumber(row.usd) * rate,
-        0,
-      );
-  // Dollar amounts are rounded up to the cent; less than a cent over is exact.
-  const balance =
-    paying > due && paying - due < rate / 100 ? 0 : paying - due;
+  const paying = notPaid ? 0 : payingTotal(rows, rate);
+  // A dollar cent cannot hold every riel total (55,000 ៛ at 4,100 is
+  // $13.4146): within one cent of the total, paying $13.41 is exact.
+  const near = !notPaid && withinCent(rows, paying, due, rate);
+  const balance = near ? 0 : paying - due;
   // A cash sale can only be finalised once the money covers the total (exact
-  // or more). "Not Paid" (credit) is a deliberate choice and stays allowed.
-  const canSubmit = notPaid || (paying > 0 && balance >= 0);
+  // or more). "Not Paid" (credit) is a deliberate choice and stays allowed,
+  // and a 100% discount leaves nothing to pay.
+  const settled = due <= 0;
+  const canSubmit = notPaid || settled || (paying > 0 && balance >= 0);
   // Quick Cash and Clear work on the last payment row.
   const last = rows.length - 1;
   const change = (index: number, patch: Partial<PayRow>) =>
@@ -139,11 +113,9 @@ export function PaymentModal({
       ? rielChange(balance)
       : -rielDue(-balance)
     : Math.round(balance);
-  // `up`: the total in dollars is rounded up to the cent, as pre-filled.
-  const both = (riel: number, shownRiel: number, up = false) => (
+  const both = (riel: number, shownRiel: number) => (
     <>
-      {up ? `$${formatNumber(toUsd(riel, rate), 2)}` : formatUsd(riel, rate)}{" "}
-      <small>({formatNumber(shownRiel)} ៛)</small>
+      {formatUsd(riel, rate)} <small>({formatNumber(shownRiel)} ៛)</small>
     </>
   );
   const methodOptions = (index: number) =>
@@ -159,19 +131,26 @@ export function PaymentModal({
       title={l(["Finalize Sale", "បញ្ចប់ការលក់"])}
       onSubmit={() => {
         if (!canSubmit) return;
-        const parts = notPaid ? [] : splitPayment(rows, rate, due);
+        const parts =
+          notPaid || settled ? [] : splitPayment(rows, rate, due, near);
         onSubmit({
           date,
           branch: defaultBranch,
           method: notPaid
             ? NOT_PAID
-            : parts.length > 1
-              ? "Mixed"
-              : (parts[0]?.method ?? rows[0].method),
+            : settled
+              ? "Cash"
+              : parts.length > 1
+                ? "Mixed"
+                : (parts[0]?.method ?? rows[0].method),
           parts,
-          round,
-          paidRiel: Math.round(Math.min(paying, due)),
-          tendered: paying,
+          round: settled ? false : round,
+          paidRiel: settled
+            ? 0
+            : near
+              ? due
+              : Math.round(Math.min(paying, due)),
+          tendered: settled ? 0 : near ? due : paying,
           saleNote,
           staffNote,
         });
@@ -345,7 +324,7 @@ export function PaymentModal({
                 <th>{t.totalItems}</th>
                 <td>{itemCount}</td>
                 <th>{t.totalPayable}</th>
-                <td>{both(due, due, round)}</td>
+                <td>{both(due, due)}</td>
               </tr>
               <tr>
                 <th>{l(["Total Paying", "ទឹកប្រាក់បង់"])}</th>
@@ -355,7 +334,6 @@ export function PaymentModal({
                     balance === 0
                       ? due
                       : Math.round((due + balance) / 100) * 100,
-                    balance === 0,
                   )}
                 </td>
                 <th>

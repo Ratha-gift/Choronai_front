@@ -9,6 +9,8 @@ import { useLanguage } from "@/i18n";
 import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import { openProductDialog, useProductDialog } from "../actions";
 import { categoryLabel } from "../labels";
+import { rememberProductsScroll } from "../list-scroll";
+import { productPromotions } from "../promotion";
 import {
   balancesOf,
   productCost,
@@ -17,6 +19,7 @@ import {
   useProducts,
 } from "../store";
 import type { Product } from "../types";
+import { sellingBranches } from "@/features/settings/branch-tree";
 
 /** Mounted once in the workspace layout; opened via openProductDialog(). */
 export function ProductDialogs() {
@@ -59,8 +62,8 @@ function useStockByLocation(product: Product) {
       quantity: Math.round(((old?.quantity ?? 0) + quantity) * 1000) / 1000,
     });
   }
-  // Every branch with its warehouse, even when nothing is stocked there yet.
-  for (const branch of branches) {
+  // Every shop branch with its warehouse, even when nothing is stocked there yet.
+  for (const branch of sellingBranches(branches)) {
     const warehouse = String(branch.warehouse ?? "");
     const id = `${String(branch.name)}|${warehouse}`;
     if (warehouse && !rows.has(id))
@@ -139,18 +142,22 @@ function ProductDetails({
   const { l, t, language } = useLanguage();
   const router = useRouter();
   const { products } = useProducts();
-  const { can, branch: ownBranch } = usePermissions();
+  const { can, branchNames } = usePermissions();
   const warehouses = useCollection("warehouses").rows;
+  const branches = useCollection("branches").rows;
   // The saved product, so stock shown is current even if it changed.
   const product = products.find((item) => item.id === opened.id) ?? opened;
   const unit = productUnit(product);
   const showCost = can("products.cost");
   const allLocations = useStockByLocation(product);
   const { lots } = useStockLots(product.id, tracksStock(product));
-  // Users without "See all branches" only see their own branch.
-  const locations = ownBranch
-    ? allLocations.filter((row) => row.branch === ownBranch)
-    : allLocations;
+  // Users without "See all branches" only see branches in their scope.
+  const locations =
+    branchNames === null
+      ? allLocations
+      : allLocations.filter((row) =>
+          branchNames.includes(String(row.branch ?? "")),
+        );
   const totalQty = locations.reduce((sum, row) => sum + row.quantity, 0);
   const alert = product.alertQuantity ?? 0;
   const qty = (value: number) => `${formatNumber(value, 3)} ${unit}`;
@@ -160,7 +167,30 @@ function ProductDetails({
   const warehouseName = (id: string) => String(warehouseRow(id)?.name ?? id);
   const lotRows = (lots ?? [])
     .filter((lot) => Math.abs(lot.quantity) >= 0.0005)
-    .filter((lot) => !ownBranch || branchName(lot.warehouseId) === ownBranch);
+    .filter(
+      (lot) =>
+        branchNames === null ||
+        branchNames.includes(branchName(lot.warehouseId)),
+    );
+  const promotions = productPromotions(product);
+  const promotionText = (promo: (typeof promotions)[number]) => {
+    const areaName = promo.branchId
+      ? String(
+          branches.find(
+            (row) =>
+              String(row.id) === promo.branchId ||
+              String(row.name) === promo.branchId,
+          )?.name ?? promo.branchId,
+        )
+      : "";
+    const scope =
+      areaName ||
+      promo.group ||
+      l(["All Areas", "គ្រប់តំបន់"]);
+    const start = promo.start ? formatDate(promo.start) : "…";
+    const end = promo.end ? formatDate(promo.end) : "…";
+    return `${formatMoney(promo.price)} (${start} – ${end}) · ${scope}`;
+  };
 
   const info: [string, string][] = [
     [t.code, product.sku],
@@ -175,17 +205,13 @@ function ProductDetails({
       ? [[t.cost, formatMoney(productCost(product))] as [string, string]]
       : []),
     [t.price, formatMoney(product.price)],
-    ...(product.promotion
-      ? [
-          [
-            l(["Promotion", "ប្រូម៉ូសិន"]),
-            `${formatMoney(product.promotion.price)} (${formatDate(product.promotion.start)} – ${formatDate(product.promotion.end)})` +
-              (product.promotion.group
-                ? ` · ${product.promotion.group}`
-                : ` · ${l(["All price groups", "គ្រប់ក្រុមតម្លៃ"])}`),
-          ] as [string, string],
-        ]
-      : []),
+    ...(promotions.map(
+      (promo) =>
+        [l(["Promotion", "ប្រូម៉ូសិន"]), promotionText(promo)] as [
+          string,
+          string,
+        ],
+    )),
     [t.alertQuantity, formatNumber(alert, 3)],
     [t.lastUpdated, formatDate(product.updatedAt, true)],
   ];
@@ -202,8 +228,8 @@ function ProductDetails({
         </div>
         <table className="data-table compact">
           <tbody>
-            {info.map(([label, value]) => (
-              <tr key={label}>
+            {info.map(([label, value], index) => (
+              <tr key={`${label}-${index}`}>
                 <th scope="row" className="row-head">
                   {label}
                 </th>
@@ -369,6 +395,7 @@ function ProductDetails({
           className="btn btn-warning"
           onClick={() => {
             onClose();
+            rememberProductsScroll();
             router.push(`/inventory/products/edit/${product.id}`);
           }}
         >

@@ -8,9 +8,17 @@ import {
   applyRemotePatch,
   isHistoryKey,
   markLaravelMode,
+  sharedSnapshot,
 } from "./store";
 import { scrubStoredPasswords } from "./scrub";
 import { notify } from "./toast";
+import { loadWorkspaceCache, saveWorkspaceCache } from "./workspace-cache";
+import {
+  claimTabLeader,
+  postTabMessage,
+  releaseTabLeader,
+  subscribeTabMessages,
+} from "./sync-tabs";
 import { idbGet, idbLoadAll, idbRemove, idbSet } from "./idb";
 
 type Changes = Record<string, unknown>;
@@ -28,6 +36,7 @@ type Commit = {
   revision: number;
   changes: Changes;
   ops?: Record<string, Ops>;
+  offline?: boolean;
 };
 
 const same = (a: unknown, b: unknown) =>
@@ -67,7 +76,8 @@ function diff(base: unknown, next: unknown): Ops {
  *  `partial` asks for only the touched collections back (see flush);
  *  `patch` asks for only the rows it wrote, to merge by id. */
 function payload(commit: Commit) {
-  if (!commit.ops) return commit;
+  if (!commit.ops)
+    return { id: commit.id, revision: commit.revision, changes: commit.changes };
   return {
     id: commit.id,
     revision: commit.revision,
@@ -82,12 +92,17 @@ const sharedKeys = new Set([
   "choronai-next-price-history-v1",
   "choronai-system-settings-v1",
   "choronai-pos-settings-v1",
+  "choronai-scale-settings-v1",
   "choronai-mobile-settings-v1",
   "choronai-permissions-v1",
   "choronai-logo-v1",
 ]);
 export const isSharedKey = (key: string) => sharedKeys.has(key);
 let revision = 0,
+  // The last server revision whose rows are merged into the local cache. A
+  // commit answer ignored because more work was queued leaves this behind, so
+  // the next delta poll still fetches what that commit changed.
+  appliedRevision = 0,
   username = "",
   connected = false,
   busy = false;
@@ -100,6 +115,18 @@ let recoveredOutbox: { key: string; value: string } | undefined;
 /** "laravel" when the shared data lives in the Laravel API (see /api/workspace). */
 let backend = "";
 export const usesLaravel = () => backend === "laravel";
+let workspaceScope = "";
+let cacheTimer: ReturnType<typeof setTimeout> | undefined;
+let lastCacheSaveAt = 0;
+let cacheWriteInFlight = false;
+const CACHE_SAVE_INTERVAL = 15_000;
+// Reconnect refreshes from many branches are spread over this window instead
+// of hitting the server in the same second.
+const RECONNECT_SPREAD = 15_000;
+const RECONNECTING =
+  "Reconnecting to the server. No need to refresh the page.";
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let tabChannelBound = false;
 let state = { status: "idle", pending: 0, error: "" };
 const listeners = new Set<() => void>();
 const emit = (status: string, error = "") => {
@@ -121,6 +148,21 @@ export const useSyncStatus = () =>
     () => state,
     () => state,
   );
+function isOfflineNow() {
+  return (
+    (typeof navigator !== "undefined" && navigator.onLine === false) ||
+    state.status === "offline"
+  );
+}
+function markOfflineQueue() {
+  let changed = false;
+  queue = queue.map((commit) => {
+    if (commit.offline) return commit;
+    changed = true;
+    return { ...commit, offline: true };
+  });
+  if (changed) persist();
+}
 function outboxKey() {
   let client = sessionStorage.getItem("choronai-client");
   if (!client) {
@@ -160,6 +202,7 @@ function persist() {
     outboxKey(),
     JSON.stringify({
       revision,
+      appliedRevision,
       queue: queue.map(storableCommit),
       draft: storableDraft(draft),
       draftBase: storableDraft(draftBase),
@@ -177,6 +220,44 @@ function persist() {
       );
     });
 }
+function scheduleCacheSave() {
+  if (!connected || !usesLaravel() || !username) return;
+  const wait = lastCacheSaveAt
+    ? Math.max(0, CACHE_SAVE_INTERVAL - (Date.now() - lastCacheSaveAt))
+    : 0;
+  if (wait === 0) {
+    void saveCacheNow();
+    return;
+  }
+  if (cacheTimer) return;
+  cacheTimer = setTimeout(() => {
+    cacheTimer = undefined;
+    void saveCacheNow();
+  }, wait);
+  cacheTimer.unref?.();
+}
+
+async function saveCacheNow() {
+  if (!connected || !usesLaravel() || !username) return;
+  if (queue.length || Object.keys(draft).length) return;
+  if (state.status === "error" || state.status === "conflict") return;
+  if (cacheWriteInFlight) return;
+  cacheWriteInFlight = true;
+  lastCacheSaveAt = Date.now();
+  try {
+    await saveWorkspaceCache(
+      username,
+      appliedRevision,
+      workspaceScope,
+      sharedSnapshot(),
+    );
+  } catch {
+    // The cache is best-effort; the server still has the source of truth.
+  } finally {
+    cacheWriteInFlight = false;
+  }
+}
+
 export function queueChange(key: string, value: unknown, old?: unknown) {
   if (!isSharedKey(key)) return;
   if (!connected) return;
@@ -209,11 +290,66 @@ function seal() {
     revision: revision + queue.length,
     changes: draft,
     ...(ops ? { ops } : {}),
+    ...(isOfflineNow() ? { offline: true } : {}),
   });
   draft = {};
   draftBase = {};
   persist();
   emit("pending");
+}
+type Answer = {
+  patch?: boolean;
+  delta?: boolean;
+  partial?: boolean;
+  data?: Record<string, unknown>;
+  removed?: Record<string, unknown>;
+  full?: Record<string, unknown>;
+};
+type RemoteAnswer = Answer & Record<string, unknown>;
+function applyAnswer(answer: Answer) {
+  if (answer.patch || answer.delta)
+    applyRemotePatch(
+      answer.data ?? {},
+      answer.removed ?? {},
+      answer.full ?? {},
+    );
+  else if (answer.partial) applyRemoteChanges(answer.data ?? {});
+  else applyRemote(answer.data ?? {});
+}
+/** Loads every change after the revision the cache actually holds. */
+async function catchUp(): Promise<boolean> {
+  const since = appliedRevision;
+  const query = usesLaravel()
+    ? `?since=${since}`
+    : `?revision=${since}`;
+  let response: Response;
+  try {
+    response = await fetch(`/api/workspace${query}`, { cache: "no-store" });
+  } catch {
+    return false;
+  }
+  if (response.status === 401) {
+    emit("error", "Server session expired. Sign in again.");
+    return false;
+  }
+  if (!response.ok) return false;
+  const remote = await response.json().catch(() => ({}));
+  if (typeof remote.revision !== "number") return false;
+  // New local work arrived while waiting: leave the gap for the next catchUp
+  // instead of overwriting that pending work with the server rows.
+  if (queue.length || Object.keys(draft).length) return true;
+  if (!remote.unchanged) applyAnswer(remote);
+  revision = remote.revision;
+  appliedRevision = remote.revision;
+  persist();
+  scheduleCacheSave();
+  postTabMessage({
+    type: "workspace-answer",
+    user: username,
+    since,
+    remote,
+  });
+  return true;
 }
 export async function flush() {
   if (
@@ -226,6 +362,7 @@ export async function flush() {
   seal();
   busy = true;
   let rebases = 0;
+  let stopped = false;
   try {
     while (queue.length) {
       emit("syncing");
@@ -238,13 +375,18 @@ export async function flush() {
       const body = usesLaravel() ? payload(commit) : commit;
       const response = await fetch("/api/workspace", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(commit.offline ? { "X-Choronai-Offline": "1" } : {}),
+        },
         body: JSON.stringify(body),
       });
       const result = await response.json().catch(() => ({}));
       // Server down or restarting (5xx): keep the work and retry later,
       // like being offline. Selling goes on.
       if (response.status >= 500) {
+        stopped = true;
+        markOfflineQueue();
         emit(
           "offline",
           "The server is not answering. Changes are kept and sent automatically.",
@@ -253,11 +395,25 @@ export async function flush() {
       }
       // Another device committed first: replay this device's changes on
       // the newer data and send again (a few times if devices keep racing).
-      if (response.status === 409 && rebases < 3 && (await rebase())) {
+      // A 409 refusing the change itself (e.g. an immutable document) must
+      // not be retried as if the revision were stale.
+      const staleRevision =
+        !result.error ||
+        result.error === "conflict" ||
+        /another device changed the data|\bconflict\b/i.test(
+          String(result.error),
+        );
+      if (
+        response.status === 409 &&
+        staleRevision &&
+        rebases < 3 &&
+        (await rebase())
+      ) {
         rebases++;
         continue;
       }
       if (!response.ok) {
+        stopped = true;
         emit(
           response.status === 409 ? "conflict" : "error",
           result.error || "Sync failed",
@@ -274,17 +430,34 @@ export async function flush() {
         !Object.keys(draft).length &&
         (result.data || result.full || result.removed)
       ) {
-        if (result.patch)
-          applyRemotePatch(
-            result.data ?? {},
-            result.removed ?? {},
-            result.full ?? {},
+        applyAnswer(result);
+        // A row patch only covers this commit, so it fully brings the cache
+        // up to date when it follows the revision we already hold. After a
+        // gap the delta below fills the rest.
+        if (result.patch || result.partial) {
+          if (appliedRevision + 1 === result.revision)
+            appliedRevision = result.revision;
+        } else appliedRevision = result.revision;
+        persist();
+      }
+    }
+    if (
+      appliedRevision !== revision &&
+      !queue.length &&
+      !Object.keys(draft).length
+    ) {
+      if (!(await catchUp())) {
+        stopped = true;
+        if (state.status !== "error")
+          emit(
+            "offline",
+            "Changes were saved; loading the other changes will retry.",
           );
-        else if (result.partial) applyRemoteChanges(result.data);
-        else applyRemote(result.data);
+        return;
       }
     }
     emit("synced");
+    scheduleCacheSave();
     if (
       recoveredOutbox &&
       (await idbGet(recoveredOutbox.key)) === recoveredOutbox.value
@@ -292,14 +465,60 @@ export async function flush() {
       await idbRemove(recoveredOutbox.key);
     recoveredOutbox = undefined;
   } catch {
+    stopped = true;
+    markOfflineQueue();
     emit(
       "offline",
       "Changes are saved on this device and will retry when online.",
     );
   } finally {
     busy = false;
+    // A change sealed while catchUp was waiting called flush() too early and
+    // was turned away by busy: send it now instead of leaving it in the queue.
+    if (!stopped && queue.length && connected) void flush();
   }
 }
+/** Puts the queued saves back on top of a restored server snapshot. */
+function replayPending() {
+  if (!queue.length && !Object.keys(draft).length) return;
+  const current = sharedSnapshot();
+  const next: Record<string, unknown> = {};
+  const set = (key: string, value: unknown) => {
+    next[key] = value;
+  };
+  const applyOps = (key: string, ops: Ops) => {
+    const value = key in next ? next[key] : current[key];
+    if ("rows" in ops) {
+      const rows = Array.isArray(value) ? [...(value as Row[])] : [];
+      const remove = new Set((ops.rows.remove ?? []).map(String));
+      const kept = remove.size
+        ? rows.filter((row) => !remove.has(String(row.id)))
+        : rows;
+      for (const row of ops.rows.upsert ?? []) {
+        const at = kept.findIndex((item) => String(item.id) === String(row.id));
+        if (at >= 0) kept[at] = row;
+        else kept.push(row);
+      }
+      set(key, kept);
+    } else if ("fields" in ops) {
+      const merged = { ...(isPlain(value) ? value : {}) };
+      for (const [field, fieldValue] of Object.entries(ops.fields ?? {}))
+        merged[field] = fieldValue;
+      for (const field of ops.removed ?? []) delete merged[field];
+      set(key, merged);
+    } else if ("value" in ops) set(key, ops.value);
+  };
+  for (const commit of queue) {
+    if (commit.ops)
+      for (const [key, ops] of Object.entries(commit.ops)) applyOps(key, ops);
+    else
+      for (const [key, value] of Object.entries(commit.changes))
+        set(key, value);
+  }
+  for (const [key, value] of Object.entries(draft)) set(key, value);
+  applyRemoteChanges(next);
+}
+
 export async function connectWorkspace(user: string, owner: boolean) {
   // Drop any plaintext password an older build left in localStorage before
   // the saved outbox is read (and could be sent again).
@@ -312,7 +531,23 @@ export async function connectWorkspace(user: string, owner: boolean) {
     throw new Error(
       "Sync the previous user's pending changes before switching accounts.",
     );
+  if (username && username !== user) {
+    revision = 0;
+    appliedRevision = 0;
+    workspaceScope = "";
+    backend = "";
+    if (cacheTimer) clearTimeout(cacheTimer);
+    cacheTimer = undefined;
+    lastCacheSaveAt = 0;
+  }
   username = user;
+  if (!tabChannelBound) {
+    tabChannelBound = true;
+    subscribeTabMessages((message) => {
+      if (message.type === "workspace-answer")
+        receiveSharedAnswer(message.user, message.since, message.remote);
+    });
+  }
   let saved = await idbGet(outboxKey());
   if (
     !saved ||
@@ -345,18 +580,57 @@ export async function connectWorkspace(user: string, owner: boolean) {
     const parsed = JSON.parse(saved);
     queue = parsed.queue ?? [];
     revision = parsed.revision ?? 0;
+    appliedRevision =
+      typeof parsed.appliedRevision === "number"
+        ? parsed.appliedRevision
+        : revision;
     draft = parsed.draft ?? {};
     draftBase = parsed.draftBase ?? {};
     seal();
   }
+  const hasPending = () =>
+    queue.length > 0 || Object.keys(draft).length > 0;
+  // Restore the last synced snapshot even with pending work, then replay the
+  // pending changes on top: a reload keeps the history, stock and names the
+  // cashier was working with instead of falling back to empty collections.
+  let cached = null;
+  try {
+    cached = await loadWorkspaceCache(username);
+  } catch {
+    cached = null;
+  }
+  if (cached) {
+    backend = "laravel";
+    markLaravelMode(true);
+    workspaceScope = cached.scope ?? "";
+    if (hasPending()) {
+      // The saved server snapshot is the base for catch-up; queued commits
+      // keep their own revision numbers until the server answers.
+      revision = Math.max(revision, cached.revision);
+      appliedRevision = cached.revision;
+    } else {
+      revision = cached.revision;
+      appliedRevision = cached.revision;
+    }
+    applyRemote(cached.data);
+    replayPending();
+    lastCacheSaveAt = Date.now();
+  }
   let response: Response;
   try {
-    response = await fetch("/api/workspace", { cache: "no-store" });
+    // With a saved snapshot, only rows changed after its revision travel.
+    // Without one, "no-cache" still lets the browser reuse a private snapshot
+    // when the server's revision/scope ETag matches (304).
+    response = await fetch(
+      cached ? `/api/workspace?since=${cached.revision}` : "/api/workspace",
+      { cache: cached ? "no-store" : "no-cache" },
+    );
   } catch (error) {
     // A previously authenticated device may keep working offline. The server
     // validates its queued work after reconnection; this does not log in new users.
-    if (!saved) throw error;
+    if (!saved && !cached) throw error;
     connected = true;
+    if (cached || hasPending()) persist();
     emit("offline", "Working from this device's saved data.");
     return;
   }
@@ -366,6 +640,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     throw new Error("Sign in to the server to load the workspace.");
   if (!response.ok) {
     connected = true;
+    if (cached || hasPending()) persist();
     emit(
       "offline",
       "The server is not answering. Working from this device's saved data.",
@@ -373,9 +648,11 @@ export async function connectWorkspace(user: string, owner: boolean) {
     return;
   }
   let remote = await response.json();
-  backend = String(remote.backend ?? "");
+  let restored = !!cached;
+  backend = String(remote.backend ?? backend ?? "");
   markLaravelMode(backend === "laravel");
   if (!remote.initialized) {
+    restored = false;
     if (!owner)
       throw new Error(
         "The owner must sign in once to initialize the shared database.",
@@ -404,15 +681,42 @@ export async function connectWorkspace(user: string, owner: boolean) {
     ).json();
   }
   connected = true;
-  if (queue.length) {
+  if (hasPending()) {
+    if (typeof remote.revision === "number") {
+      if (restored) {
+        if (!remote.unchanged) applyAnswer(remote);
+        if (typeof remote.scope === "string" && remote.scope)
+          workspaceScope = remote.scope;
+      } else {
+        if (typeof remote.scope === "string") workspaceScope = remote.scope;
+        applyRemote(remote.data ?? {});
+      }
+      revision = remote.revision;
+      appliedRevision = remote.revision;
+    }
+    replayPending();
+    persist();
     emit("pending");
     await flush();
-  } else {
-    revision = remote.revision;
-    applyRemote(remote.data);
-    persist();
-    emit("synced");
+    return;
   }
+  if (restored) {
+    if (typeof remote.revision === "number") {
+      if (!remote.unchanged) applyAnswer(remote);
+      revision = remote.revision;
+      appliedRevision = remote.revision;
+      if (typeof remote.scope === "string" && remote.scope)
+        workspaceScope = remote.scope;
+    }
+  } else {
+    if (typeof remote.scope === "string") workspaceScope = remote.scope;
+    revision = remote.revision;
+    applyRemote(remote.data ?? {});
+    appliedRevision = revision;
+  }
+  persist();
+  emit("synced");
+  if (!restored || !remote.unchanged) scheduleCacheSave();
 }
 /**
  * Retries queued commits on the server's current revision after a conflict.
@@ -425,7 +729,9 @@ async function rebase(): Promise<boolean> {
   if (!queue.every((commit) => commit.ops)) return false;
   let remote: { revision: number };
   try {
-    const response = await fetch("/api/workspace?meta=1", { cache: "no-store" });
+    const response = await fetch("/api/workspace?meta=1", {
+      cache: "no-store",
+    });
     if (!response.ok) return false;
     remote = await response.json();
   } catch {
@@ -452,7 +758,10 @@ export async function refreshWorkspace() {
     // Ask only for what was saved after this tab's revision: the Laravel
     // change log answers with those rows, not every collection. The local
     // file backend has no log, so it keeps its revision poll.
-    const query = usesLaravel() ? `?since=${revision}` : `?revision=${revision}`;
+    const since = appliedRevision;
+    const query = usesLaravel()
+      ? `?since=${since}`
+      : `?revision=${since}`;
     const response = await fetch(`/api/workspace${query}`, {
       cache: "no-store",
     });
@@ -460,30 +769,140 @@ export async function refreshWorkspace() {
       emit("error", "Server session expired. Sign in again.");
       return;
     }
-    if (!response.ok) return;
-    const remote = await response.json();
-    if (!remote.unchanged && typeof remote.revision === "number") {
-      revision = remote.revision;
-      if (remote.delta)
-        applyRemotePatch(
-          remote.data ?? {},
-          remote.removed ?? {},
-          remote.full ?? {},
+    if (!response.ok) {
+      if (response.status >= 500)
+        emit(
+          "offline",
+          "The server is not answering. Working from this device's saved data.",
         );
-      else
-        // A reset (the log no longer reaches this revision) or a server
-        // without a change log answers with the whole workspace.
-        applyRemote(remote.data ?? {});
+      return;
+    }
+    const remote = (await response.json()) as RemoteAnswer;
+    let changed = false;
+    if (typeof remote.revision === "number") {
+      if (!remote.unchanged) {
+        applyAnswer(remote);
+        changed = true;
+      }
+      revision = remote.revision;
+      appliedRevision = remote.revision;
+      if (typeof remote.scope === "string" && remote.scope)
+        workspaceScope = remote.scope;
       persist();
+      if (changed) scheduleCacheSave();
+      postTabMessage({
+        type: "workspace-answer",
+        user: username,
+        since,
+        remote,
+      });
+    }
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
     }
     emit("synced");
   } catch {
-    emit("offline");
+    emit(
+      "offline",
+      "No internet. Changes are saved on this device and will retry when online.",
+    );
   }
+}
+
+/** A shared answer that starts from another revision: this tab catches up. */
+function scheduleSharedCatchUp() {
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = undefined;
+    if (connected && !busy && !queue.length && !Object.keys(draft).length)
+      void refreshWorkspace();
+  }, 400 + Math.floor(Math.random() * 900));
+}
+
+/**
+ * Applies the answer another tab in this browser fetched, when it follows the
+ * revision this tab already holds. Anything else falls back to this tab's own
+ * fetch so no change is skipped.
+ */
+function receiveSharedAnswer(
+  user: string,
+  since: number,
+  remote: RemoteAnswer,
+) {
+  if (!connected || busy || user !== username) return;
+  if (queue.length || Object.keys(draft).length) return;
+  if (!remote || typeof remote !== "object") return;
+  if (typeof remote.revision !== "number") return;
+  if (remote.revision < appliedRevision) return;
+  const absolute =
+    !!remote.reset ||
+    (!remote.delta &&
+      !remote.patch &&
+      !remote.partial &&
+      !remote.unchanged &&
+      !!remote.data);
+  if (!absolute && since !== appliedRevision) {
+    scheduleSharedCatchUp();
+    return;
+  }
+  if (!remote.unchanged) applyAnswer(remote);
+  revision = remote.revision;
+  appliedRevision = remote.revision;
+  if (typeof remote.scope === "string" && remote.scope)
+    workspaceScope = remote.scope;
+  if (!remote.unchanged) persist();
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+  }
+  emit("synced");
+}
+
+/**
+ * Called by the 15 s poll and when the connection returns.
+ * One visible tab per browser talks to the server and shares the answer; the
+ * others apply it from the browser channel. A reconnect spreads the leader's
+ * request over a few seconds so many branches do not arrive together, while
+ * queued sales still leave immediately.
+ */
+export function pollWorkspace(reconnect = false) {
+  if (!connected || busy) return;
+  if (queue.length || Object.keys(draft).length) {
+    void flush();
+    return;
+  }
+  if (state.status === "conflict" || state.status === "error") return;
+  if (!reconnect) {
+    if (!claimTabLeader()) return;
+    void refreshWorkspace();
+    return;
+  }
+  if (reconnectTimer) return;
+  emit("reconnecting", RECONNECTING);
+  if (claimTabLeader()) {
+    const delay = Math.floor(Math.random() * (RECONNECT_SPREAD + 1));
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      void refreshWorkspace();
+    }, delay);
+    return;
+  }
+  // The leader tab answers first; if it never does, fetch directly.
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = undefined;
+    if (state.status === "reconnecting") void refreshWorkspace();
+  }, RECONNECT_SPREAD + 6000);
 }
 export function disconnectWorkspace() {
   seal();
   connected = false;
+  if (cacheTimer) clearTimeout(cacheTimer);
+  cacheTimer = undefined;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  releaseTabLeader();
   emit("idle");
 }
 export async function resolveFromServer() {
@@ -496,8 +915,41 @@ export async function resolveFromServer() {
   queue = [];
   revision = remote.revision;
   applyRemote(remote.data);
+  appliedRevision = revision;
   persist();
   emit("synced");
+  scheduleCacheSave();
+}
+/**
+ * Drops the refused commit at the head of the queue after keeping a copy in
+ * this browser, then continues with the remaining queued work.
+ */
+export async function skipFailedCommit() {
+  if (
+    busy ||
+    !["conflict", "error"].includes(state.status) ||
+    !queue.length
+  )
+    return false;
+  const [failed, ...rest] = queue;
+  try {
+    localStorage.setItem(
+      `choronai-skipped-${Date.now()}`,
+      JSON.stringify({
+        username,
+        skippedAt: new Date().toISOString(),
+        commit: withoutPinFields(failed),
+      }),
+    );
+  } catch {
+    // Best effort: the refused change still leaves the queue.
+  }
+  queue = rest;
+  persist();
+  emit("pending");
+  if (queue.length) await flush();
+  else await refreshWorkspace();
+  return true;
 }
 /** Pending changes leave the browser as a file: never include credentials. */
 function withoutPinFields(value: unknown): unknown {
