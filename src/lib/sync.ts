@@ -622,7 +622,9 @@ export async function connectWorkspace(user: string, owner: boolean) {
     // Without one, "no-cache" still lets the browser reuse a private snapshot
     // when the server's revision/scope ETag matches (304).
     response = await fetch(
-      cached ? `/api/workspace?since=${cached.revision}` : "/api/workspace",
+      cached
+        ? `/api/workspace?since=${cached.revision}`
+        : "/api/workspace?stale=1",
       { cache: cached ? "no-store" : "no-cache" },
     );
   } catch (error) {
@@ -648,6 +650,9 @@ export async function connectWorkspace(user: string, owner: boolean) {
     return;
   }
   let remote = await response.json();
+  const currentHeader = Number(
+    response.headers?.get?.("x-workspace-current") ?? 0,
+  );
   let restored = !!cached;
   backend = String(remote.backend ?? backend ?? "");
   markLaravelMode(backend === "laravel");
@@ -713,6 +718,14 @@ export async function connectWorkspace(user: string, owner: boolean) {
     revision = remote.revision;
     applyRemote(remote.data ?? {});
     appliedRevision = revision;
+    // The initial full snapshot is pre-rendered and may be a few revisions
+    // behind: replay the change log right away instead of making the server
+    // decode, merge and re-encode the whole workspace for every login.
+    const current = Math.max(
+      typeof remote.revision === "number" ? remote.revision : 0,
+      Number.isFinite(currentHeader) ? currentHeader : 0,
+    );
+    if (current > appliedRevision) await catchUp();
   }
   persist();
   emit("synced");
