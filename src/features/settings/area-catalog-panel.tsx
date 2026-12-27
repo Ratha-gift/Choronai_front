@@ -273,6 +273,12 @@ function AreaEditor({
   }, [products, draft.categories, search]);
 
   const selectedCount = Object.keys(draft.prices).length;
+  const allVisibleSelected =
+    visibleProducts.length > 0 &&
+    visibleProducts.every((product) => draft.prices[product.id] !== undefined);
+  const someVisibleSelected = visibleProducts.some(
+    (product) => draft.prices[product.id] !== undefined,
+  );
 
   function toggleCategory(code: string) {
     setDraft((old) => {
@@ -300,6 +306,22 @@ function AreaEditor({
       else
         prices[product.id] =
           savedPrices[product.id] ?? Math.max(0, Number(product.price) || 0);
+      return { ...old, prices };
+    });
+  }
+
+  function toggleVisibleProducts() {
+    setDraft((old) => {
+      const prices = { ...old.prices };
+      const allSelected = visibleProducts.every(
+        (product) => prices[product.id] !== undefined,
+      );
+      for (const product of visibleProducts) {
+        if (allSelected) delete prices[product.id];
+        else if (prices[product.id] === undefined)
+          prices[product.id] =
+            savedPrices[product.id] ?? Math.max(0, Number(product.price) || 0);
+      }
       return { ...old, prices };
     });
   }
@@ -460,7 +482,26 @@ function AreaEditor({
             <table className="data-table compact">
               <thead>
                 <tr>
-                  <th />
+                  <th>
+                    {visibleProducts.length > 0 && (
+                      <input
+                        type="checkbox"
+                        disabled={!editable}
+                        checked={allVisibleSelected}
+                        ref={(element) => {
+                          if (element)
+                            element.indeterminate =
+                              someVisibleSelected && !allVisibleSelected;
+                        }}
+                        aria-label={l(["Select all", "ជ្រើសទាំងអស់"])}
+                        title={l([
+                          "Select all shown products",
+                          "ជ្រើសទំនិញដែលបង្ហាញទាំងអស់",
+                        ])}
+                        onChange={toggleVisibleProducts}
+                      />
+                    )}
+                  </th>
                   <th>{l(["Product", "ទំនិញ"])}</th>
                   <th>{l(["Category", "ប្រភេទ"])}</th>
                   <th className="align-right">
