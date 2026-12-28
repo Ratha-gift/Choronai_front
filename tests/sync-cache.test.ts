@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { gzipSync } from "node:zlib";
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -63,22 +64,32 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       full: {},
     });
   }
-  return response(
-    {
-      initialized: true,
-      backend: "laravel",
-      revision: 10,
-      scope: "scope-a",
-      data: {
-        "choronai-sales-v1": [{ id: "sale-old", reference: "Old" }],
-        "choronai-branches-v1": [{ id: "branch-1", name: "Central" }],
-        "choronai-customers-v1": [{ id: "c-1", name: "Sokha" }],
-      },
-    },
-    // The pre-rendered full snapshot is one revision behind; the browser
-    // catches up with ?since=10 right after applying it.
-    { "x-workspace-current": "11" },
+  const compressed = gzipSync(
+    Buffer.from(
+      JSON.stringify({
+        initialized: true,
+        backend: "laravel",
+        revision: 10,
+        scope: "scope-a",
+        data: {
+          "choronai-sales-v1": [{ id: "sale-old", reference: "Old" }],
+          "choronai-branches-v1": [{ id: "branch-1", name: "Central" }],
+          "choronai-customers-v1": [{ id: "c-1", name: "Sokha" }],
+        },
+      }),
+    ),
   );
+  return new Response(new Uint8Array(compressed), {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-encoding": "gzip",
+      "x-choronai-encoding": "gzip",
+      // The pre-rendered full snapshot is one revision behind; the browser
+      // catches up with ?since=10 right after applying it.
+      "x-workspace-current": "11",
+    },
+  });
 };
 
 test("a reload asks only for changes since the cached snapshot", async () => {

@@ -32,7 +32,7 @@ function etagFor(revision: unknown, scope: unknown) {
 }
 
 const cacheHeaders = (etag: string) => ({
-  "Cache-Control": "private, no-cache",
+  "Cache-Control": "private, no-cache, no-transform",
   Vary: "Cookie, Authorization, Accept-Encoding",
   ETag: etag,
 });
@@ -59,8 +59,11 @@ async function relay(upstream: Response, etag = "") {
     if (type) headers.set("Content-Type", type);
     // `?stale=1` arrives gzipped without Content-Encoding so Node's fetch
     // leaves the bytes compressed for the relay to pass through untouched.
+    // Keep the custom header too: proxies may compress the response again,
+    // and the browser client uses it to unpack the inner gzip layer.
     if (upstream.headers.get("x-choronai-encoding") === "gzip") {
       headers.set("Content-Encoding", "gzip");
+      headers.set("X-Choronai-Encoding", "gzip");
     }
     for (const name of [
       "x-workspace-revision",
@@ -71,7 +74,7 @@ async function relay(upstream: Response, etag = "") {
       if (value) headers.set(name, value);
     }
     if (etag) {
-      headers.set("Cache-Control", "private, no-cache");
+      headers.set("Cache-Control", "private, no-cache, no-transform");
       headers.set("Vary", "Cookie, Authorization, Accept-Encoding");
       headers.set("ETag", etag);
     } else {
