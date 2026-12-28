@@ -305,7 +305,14 @@ type Answer = {
   removed?: Record<string, unknown>;
   full?: Record<string, unknown>;
 };
-type RemoteAnswer = Answer & Record<string, unknown>;
+type RemoteAnswer = Answer & {
+  backend?: string;
+  initialized?: boolean;
+  revision?: number;
+  scope?: string;
+  unchanged?: boolean;
+  reset?: boolean;
+};
 function applyAnswer(answer: Answer) {
   if (answer.patch || answer.delta)
     applyRemotePatch(
@@ -649,7 +656,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     );
     return;
   }
-  let remote = await response.json();
+  let remote = await readWorkspaceJson(response);
   const currentHeader = Number(
     response.headers?.get?.("x-workspace-current") ?? 0,
   );
@@ -715,7 +722,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     }
   } else {
     if (typeof remote.scope === "string") workspaceScope = remote.scope;
-    revision = remote.revision;
+    revision = remote.revision ?? 0;
     applyRemote(remote.data ?? {});
     appliedRevision = revision;
     // The initial full snapshot is pre-rendered and may be a few revisions
@@ -731,6 +738,22 @@ export async function connectWorkspace(user: string, owner: boolean) {
   emit("synced");
   if (!restored || !remote.unchanged) scheduleCacheSave();
 }
+/** Unpacks a workspace snapshot even if a proxy compressed it a second time. */
+async function readWorkspaceJson(response: Response): Promise<RemoteAnswer> {
+  if (typeof response.arrayBuffer !== "function") return response.json();
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("This browser cannot unpack the workspace snapshot.");
+  }
+  const stream = new Blob([bytes])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  return JSON.parse(await new Response(stream).text());
+}
+
 /**
  * Retries queued commits on the server's current revision after a conflict.
  * The commits travel as their own row patches, so only the revision number
