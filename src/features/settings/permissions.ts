@@ -205,6 +205,13 @@ export function usePermissions() {
     // Level 2 catalog managers open Organization with catalog.assign alone.
     if (/^settings\/organization/.test(pageId))
       return can("settings.view") || can("catalog.assign");
+    // Online staff create orders; branch staff receive and confirm them.
+    if (/^online-orders/.test(pageId))
+      return (
+        can("onlineOrders.create") ||
+        can("onlineOrders.fulfill") ||
+        can("onlineOrders.view")
+      );
     const key = pagePermission(pageId);
     return !key || can(key);
   };

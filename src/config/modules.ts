@@ -50,6 +50,13 @@ const m = (id: string, en: string, km: string, icon: IconName): ModuleDef => ({
 
 export const DASHBOARD = m("", "Dashboard", "ផ្ទាំងគ្រប់គ្រង", "dashboard");
 
+export const ONLINE_ORDERS = m(
+  "online-orders",
+  "Online Orders",
+  "ការកម្មង់ Online",
+  "receipt",
+);
+
 export const groups: NavGroup[] = [
   {
     id: "inventory",
@@ -372,6 +379,7 @@ export const hiddenModules: ModuleDef[] = [
 
 export const allModules: ModuleDef[] = [
   DASHBOARD,
+  ONLINE_ORDERS,
   ...groups.flatMap((group) => pagesOf(group.items)),
   SHOP_SETTINGS,
   ...hiddenModules,

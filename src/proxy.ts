@@ -6,7 +6,8 @@ import { NextResponse, type NextRequest } from "next/server";
  * AuthGate still guards the UI; this stops a forged localStorage session from
  * even rendering the shell.
  */
-const PUBLIC = /^\/(login|api\/|_next\/|brand\/|products\/|favicon|icon|apple-icon)/;
+const PUBLIC =
+  /^\/(login|api\/|_next\/|fonts\/|brand\/|products\/|favicon|icon|apple-icon)/;
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -24,5 +25,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next|brand|products|favicon\\.ico|icon\\.png|apple-icon\\.png).*)"],
+  matcher: [
+    "/((?!_next|fonts|brand|products|favicon\\.ico|icon\\.png|apple-icon\\.png).*)",
+  ],
 };

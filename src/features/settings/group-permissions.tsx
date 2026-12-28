@@ -57,6 +57,22 @@ const MODULES: {
     ],
   },
   {
+    id: "onlineOrders",
+    label: ["Online Orders", "ការកម្មង់ Online"],
+    crud: false,
+    misc: [
+      ["create", ["Create online orders", "បង្កើតការកម្មង់ Online"]],
+      [
+        "fulfill",
+        [
+          "Receive, prepare & confirm payment",
+          "ទទួល រៀបចំ និងបញ្ជាក់ការបង់ប្រាក់",
+        ],
+      ],
+      ["view", ["View online orders", "មើលការកម្មង់ Online"]],
+    ],
+  },
+  {
     id: "memberCards",
     label: ["Member Cards", "កាតសមាជិក"],
     misc: [["redeem", ["Redeem Points", "ប្ដូរពិន្ទុ"]]],

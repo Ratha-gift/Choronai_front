@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
   DASHBOARD,
+  ONLINE_ORDERS,
   SHOP_SETTINGS,
   folderOf,
   groupOf,
@@ -222,7 +223,7 @@ export function Navigation({
   const flyoutGroup: NavGroup | undefined = groups.find(
     (group) => group.id === flyout?.id,
   );
-  const flyoutSingle = [DASHBOARD, SHOP_SETTINGS].find(
+  const flyoutSingle = [DASHBOARD, ONLINE_ORDERS, SHOP_SETTINGS].find(
     (module) => module.id === flyout?.id,
   );
 
@@ -234,6 +235,7 @@ export function Navigation({
         aria-label={language === "en" ? "Main navigation" : "ម៉ឺនុយចម្បង"}
       >
         {single(DASHBOARD)}
+        {canOpen(ONLINE_ORDERS.id) && single(ONLINE_ORDERS)}
         {groups.map((group) => {
           const open = !collapsed && expanded.includes(group.id);
           const flown = collapsed && flyout?.id === group.id;

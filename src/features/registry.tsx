@@ -30,6 +30,7 @@ import { resources } from "./resources";
 import { ResourcePage } from "./resources/resource-page";
 import { TransfersPage } from "./transfers/transfers-page";
 import { NotificationsPage } from "./notifications/notifications-page";
+import { OnlineOrdersPage } from "./online-orders/online-orders-page";
 import { ShopSettingsPage } from "./settings/shop-settings-page";
 import { ChangeLogo } from "./settings/change-logo";
 import { POS_SECTIONS, SYSTEM_SECTIONS } from "./settings/definitions";
@@ -67,6 +68,7 @@ const PAGES: Record<string, (params: string[]) => ReactNode> = {
   "sales/pos-sales/edit": ([id]) => (
     <TransactionForm key={id} kind="sale" recordId={id} />
   ),
+  "online-orders": () => <OnlineOrdersPage />,
   "inventory/stock-receive/edit": ([id]) => (
     <TransactionForm key={id} kind="stock-receive" recordId={id} />
   ),

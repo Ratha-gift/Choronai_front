@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { resolvePath } from "@/config/modules";
 import { ModuleView } from "@/features/registry";
 
@@ -13,6 +13,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function Page({ params }: Props) {
   const { slug = [] } = await params;
+  // Online Orders used to live under Sale; keep old links working.
+  if (slug.join("/") === "sales/online-orders") redirect("/online-orders");
   if (!resolvePath(slug)) notFound();
   return <ModuleView segments={slug} />;
 }
