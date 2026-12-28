@@ -33,7 +33,7 @@ let savedBody: Record<string, unknown> | undefined;
   url: string,
   init?: { method?: string; body?: string },
 ) => {
-  if (url !== "/api/workspace")
+  if (url !== "/api/workspace" && url !== "/api/workspace?stale=1")
     return { ok: true, status: 200, json: async () => ({}) };
   if ((init?.method ?? "GET") === "POST") {
     const body = JSON.parse(init?.body ?? "{}");

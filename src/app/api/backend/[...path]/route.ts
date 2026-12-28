@@ -38,7 +38,9 @@ async function forward(request: Request, context: Context) {
     const responseHeaders = new Headers({ "Cache-Control": cache });
     const responseType = response.headers.get("content-type");
     if (responseType) responseHeaders.set("Content-Type", responseType);
-    return new Response(response.status === 204 ? null : await response.arrayBuffer(), {
+    // Stream the upstream body so large responses are not copied into memory
+    // twice on the way through.
+    return new Response(response.status === 204 ? null : response.body, {
       status: response.status,
       headers: responseHeaders,
     });

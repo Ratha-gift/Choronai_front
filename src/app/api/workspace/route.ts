@@ -32,8 +32,8 @@ function etagFor(revision: unknown, scope: unknown) {
 }
 
 const cacheHeaders = (etag: string) => ({
-  "Cache-Control": "private, no-cache",
-  Vary: "Cookie, Authorization",
+  "Cache-Control": "private, no-cache, no-transform",
+  Vary: "Cookie, Authorization, Accept-Encoding",
   ETag: etag,
 });
 
@@ -57,9 +57,25 @@ async function relay(upstream: Response, etag = "") {
     const headers = new Headers();
     const type = upstream.headers.get("content-type");
     if (type) headers.set("Content-Type", type);
+    // `?stale=1` arrives gzipped without Content-Encoding so Node's fetch
+    // leaves the bytes compressed for the relay to pass through untouched.
+    // Keep the custom header too: proxies may compress the response again,
+    // and the browser client uses it to unpack the inner gzip layer.
+    if (upstream.headers.get("x-choronai-encoding") === "gzip") {
+      headers.set("Content-Encoding", "gzip");
+      headers.set("X-Choronai-Encoding", "gzip");
+    }
+    for (const name of [
+      "x-workspace-revision",
+      "x-workspace-scope",
+      "x-workspace-current",
+    ]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
     if (etag) {
-      headers.set("Cache-Control", "private, no-cache");
-      headers.set("Vary", "Cookie, Authorization");
+      headers.set("Cache-Control", "private, no-cache, no-transform");
+      headers.set("Vary", "Cookie, Authorization, Accept-Encoding");
       headers.set("ETag", etag);
     } else {
       headers.set("Cache-Control", "no-store");
@@ -105,14 +121,17 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     const since = params.get("since");
     const revision = params.get("revision");
+    const stale = params.get("stale") === "1";
     const query = /^\d+$/.test(since ?? "")
       ? `?since=${since}`
       : /^\d+$/.test(revision ?? "")
         ? `?revision=${revision}`
         : params.get("meta") === "1"
           ? "?meta=1"
-          : "";
-    const full = query === "";
+          : stale
+            ? "?stale=1"
+            : "";
+    const full = query === "" || query === "?stale=1";
     // A reload asks for the full workspace again. Revalidate with the tiny
     // revision/scope answer first: when it matches, the browser keeps its
     // cached snapshot and Laravel never serializes (or sends) the collections.
@@ -136,7 +155,7 @@ export async function GET(request: Request) {
     }
     const upstream = await apiRequest(`frontend/workspace${query}`);
     const etag = full
-      ? knownTag || etagFromHeaders(upstream.headers)
+      ? etagFromHeaders(upstream.headers) || knownTag
       : "";
     return await relay(upstream, etag);
   } catch {

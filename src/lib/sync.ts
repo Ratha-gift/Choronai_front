@@ -19,6 +19,7 @@ import {
   releaseTabLeader,
   subscribeTabMessages,
 } from "./sync-tabs";
+import { idbGet, idbLoadAll, idbRemove, idbSet } from "./idb";
 
 type Changes = Record<string, unknown>;
 type Row = Record<string, unknown> & { id: unknown };
@@ -192,28 +193,32 @@ function storableDraft(values: Changes): Changes {
 
 let storageWarned = false;
 function persist() {
-  try {
-    localStorage.setItem(
-      outboxKey(),
-      JSON.stringify({
-        revision,
-        appliedRevision,
-        queue: queue.map(storableCommit),
-        draft: storableDraft(draft),
-        draftBase: storableDraft(draftBase),
-      }),
-    );
-  } catch {
-    // A full quota must never stop a sale: the queue still flushes from
-    // memory. Warn once, because a reload now loses the unsent work.
-    if (!storageWarned) {
+  // The outbox lives in IndexedDB (hundreds of MB) rather than localStorage
+  // (~5 MB), so a long offline queue no longer fills up. Writing is async;
+  // the work is already safe in memory and the commit still flushes even if
+  // the write loses a race, so this never blocks or crashes a sale. History
+  // collections are dropped from the saved copy: they travel as their ops.
+  idbSet(
+    outboxKey(),
+    JSON.stringify({
+      revision,
+      appliedRevision,
+      queue: queue.map(storableCommit),
+      draft: storableDraft(draft),
+      draftBase: storableDraft(draftBase),
+    }),
+  )
+    .then(() => {
+      storageWarned = false;
+    })
+    .catch(() => {
+      if (storageWarned) return;
       storageWarned = true;
       notify(
-        "Browser storage is full: unsent work is kept in this tab only. Do not reload until it has synced. / ទំហំផ្ទុកពេញ៖ ការងារមិនទាន់ផ្ញើនៅក្នុង tab នេះប៉ុណ្ណោះ សូមកុំ reload មុនពេល sync ចប់។",
+        "Browser storage is full: this sale is kept in memory and will still sync, but unsent work could be lost on reload. Remove large product images. / ទំហំផ្ទុកពេញ៖ ការលក់រក្សាក្នុងអង្គចងចាំ នៅតែ sync បាន តែការងារមិនទាន់ផ្ញើអាចបាត់ពេល reload។ សូមលុបរូបភាពផលិតផលធំៗ។",
         "error",
       );
-    }
-  }
+    });
 }
 function scheduleCacheSave() {
   if (!connected || !usesLaravel() || !username) return;
@@ -300,7 +305,14 @@ type Answer = {
   removed?: Record<string, unknown>;
   full?: Record<string, unknown>;
 };
-type RemoteAnswer = Answer & Record<string, unknown>;
+type RemoteAnswer = Answer & {
+  backend?: string;
+  initialized?: boolean;
+  revision?: number;
+  scope?: string;
+  unchanged?: boolean;
+  reset?: boolean;
+};
 function applyAnswer(answer: Answer) {
   if (answer.patch || answer.delta)
     applyRemotePatch(
@@ -362,15 +374,19 @@ export async function flush() {
     while (queue.length) {
       emit("syncing");
       const commit = queue[0];
+      // Delta sync: once the shared data lives in Laravel, upload only the
+      // rows this commit touched (ops) instead of the whole collection — the
+      // server rebuilds it from its own data — and ask (`partial`) for only
+      // the touched collections back. Fall back to the full `changes` when
+      // there is no ops (first import, or an outbox from before this).
+      const body = usesLaravel() ? payload(commit) : commit;
       const response = await fetch("/api/workspace", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           ...(commit.offline ? { "X-Choronai-Offline": "1" } : {}),
         },
-        // Only this commit's own rows (ops): sending whole collections made
-        // every save as heavy as the shop's entire history.
-        body: JSON.stringify(payload(commit)),
+        body: JSON.stringify(body),
       });
       const result = await response.json().catch(() => ({}));
       // Server down or restarting (5xx): keep the work and retry later,
@@ -451,9 +467,9 @@ export async function flush() {
     scheduleCacheSave();
     if (
       recoveredOutbox &&
-      localStorage.getItem(recoveredOutbox.key) === recoveredOutbox.value
+      (await idbGet(recoveredOutbox.key)) === recoveredOutbox.value
     )
-      localStorage.removeItem(recoveredOutbox.key);
+      await idbRemove(recoveredOutbox.key);
     recoveredOutbox = undefined;
   } catch {
     stopped = true;
@@ -539,7 +555,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
         receiveSharedAnswer(message.user, message.since, message.remote);
     });
   }
-  let saved = localStorage.getItem(outboxKey());
+  let saved = await idbGet(outboxKey());
   if (
     !saved ||
     !(
@@ -547,14 +563,15 @@ export async function connectWorkspace(user: string, owner: boolean) {
       Object.keys(JSON.parse(saved).draft ?? {}).length
     )
   ) {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index)!;
+    // This device's own queue is empty: look for unsent work left under
+    // another client id for the same user (e.g. after a reconnect).
+    const entries = await idbLoadAll();
+    for (const [key, value] of entries) {
       if (
         key === outboxKey() ||
         !key.startsWith(`choronai-outbox-${username}-`)
       )
         continue;
-      const value = localStorage.getItem(key)!;
       const candidate = JSON.parse(value);
       if (
         candidate.queue?.length ||
@@ -612,7 +629,9 @@ export async function connectWorkspace(user: string, owner: boolean) {
     // Without one, "no-cache" still lets the browser reuse a private snapshot
     // when the server's revision/scope ETag matches (304).
     response = await fetch(
-      cached ? `/api/workspace?since=${cached.revision}` : "/api/workspace",
+      cached
+        ? `/api/workspace?since=${cached.revision}`
+        : "/api/workspace?stale=1",
       { cache: cached ? "no-store" : "no-cache" },
     );
   } catch (error) {
@@ -637,7 +656,10 @@ export async function connectWorkspace(user: string, owner: boolean) {
     );
     return;
   }
-  let remote = await response.json();
+  let remote = await readWorkspaceJson(response);
+  const currentHeader = Number(
+    response.headers?.get?.("x-workspace-current") ?? 0,
+  );
   let restored = !!cached;
   backend = String(remote.backend ?? backend ?? "");
   markLaravelMode(backend === "laravel");
@@ -648,17 +670,12 @@ export async function connectWorkspace(user: string, owner: boolean) {
         "The owner must sign in once to initialize the shared database.",
       );
     const local: Changes = {};
-    sharedKeys.forEach((key) => {
-      const value = localStorage.getItem(key);
+    for (const key of sharedKeys) {
+      const value = await idbGet(key);
       if (value) local[key] = JSON.parse(value);
-    });
-    // Keep a separate backup of the browser data before the first migration.
-    // Best effort: a full quota must not block the import itself.
-    try {
-      localStorage.setItem("choronai-migration-backup", JSON.stringify(local));
-    } catch {
-      // The server copy is the real one after this import.
     }
+    // Keep a separate backup of the browser data before the first migration.
+    await idbSet("choronai-migration-backup", JSON.stringify(local));
     const imported = await fetch("/api/workspace", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -705,14 +722,38 @@ export async function connectWorkspace(user: string, owner: boolean) {
     }
   } else {
     if (typeof remote.scope === "string") workspaceScope = remote.scope;
-    revision = remote.revision;
+    revision = remote.revision ?? 0;
     applyRemote(remote.data ?? {});
     appliedRevision = revision;
+    // The initial full snapshot is pre-rendered and may be a few revisions
+    // behind: replay the change log right away instead of making the server
+    // decode, merge and re-encode the whole workspace for every login.
+    const current = Math.max(
+      typeof remote.revision === "number" ? remote.revision : 0,
+      Number.isFinite(currentHeader) ? currentHeader : 0,
+    );
+    if (current > appliedRevision) await catchUp();
   }
   persist();
   emit("synced");
   if (!restored || !remote.unchanged) scheduleCacheSave();
 }
+/** Unpacks a workspace snapshot even if a proxy compressed it a second time. */
+async function readWorkspaceJson(response: Response): Promise<RemoteAnswer> {
+  if (typeof response.arrayBuffer !== "function") return response.json();
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("This browser cannot unpack the workspace snapshot.");
+  }
+  const stream = new Blob([bytes])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  return JSON.parse(await new Response(stream).text());
+}
+
 /**
  * Retries queued commits on the server's current revision after a conflict.
  * The commits travel as their own row patches, so only the revision number
@@ -906,14 +947,7 @@ export async function resolveFromServer() {
   const response = await fetch("/api/workspace", { cache: "no-store" });
   if (!response.ok) throw new Error("Could not load server data.");
   const remote = await response.json();
-  try {
-    localStorage.setItem(
-      `choronai-conflict-backup-${Date.now()}`,
-      JSON.stringify(queue),
-    );
-  } catch {
-    // Best effort: accepting the server's data must still work.
-  }
+  await idbSet(`choronai-conflict-backup-${Date.now()}`, JSON.stringify(queue));
   queue = [];
   revision = remote.revision;
   applyRemote(remote.data);
