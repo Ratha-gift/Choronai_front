@@ -305,7 +305,14 @@ type Answer = {
   removed?: Record<string, unknown>;
   full?: Record<string, unknown>;
 };
-type RemoteAnswer = Answer & Record<string, unknown>;
+type RemoteAnswer = Answer & {
+  backend?: string;
+  initialized?: boolean;
+  revision?: number;
+  scope?: string;
+  unchanged?: boolean;
+  reset?: boolean;
+};
 function applyAnswer(answer: Answer) {
   if (answer.patch || answer.delta)
     applyRemotePatch(
@@ -715,7 +722,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     }
   } else {
     if (typeof remote.scope === "string") workspaceScope = remote.scope;
-    revision = remote.revision;
+    revision = remote.revision ?? 0;
     applyRemote(remote.data ?? {});
     appliedRevision = revision;
     // The initial full snapshot is pre-rendered and may be a few revisions
@@ -732,7 +739,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
   if (!restored || !remote.unchanged) scheduleCacheSave();
 }
 /** Unpacks a workspace snapshot even if a proxy compressed it a second time. */
-async function readWorkspaceJson(response: Response): Promise<any> {
+async function readWorkspaceJson(response: Response): Promise<RemoteAnswer> {
   if (typeof response.arrayBuffer !== "function") return response.json();
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
