@@ -973,6 +973,13 @@ input[type="checkbox"] {
   line-height: 1.3;
   pointer-events: auto;
 }
+.sync-notice.server .sync-pill {
+  border-left-color: #d93025;
+}
+.sync-notice.server .sync-panel-ico {
+  background: #fdecea;
+  color: #d93025;
+}
 .sync-pill-text {
   min-width: 0;
   overflow: hidden;
@@ -1088,7 +1095,6 @@ input[type="checkbox"] {
   margin-top: 14px;
 }
 
-
 /*-------------------------------------------end -------------------------*/
 /* ក្បាលជួរ និងតួលេខ នៅកណ្តាលទាំងអស់ */
 .data-table th,
@@ -1101,6 +1107,5 @@ input[type="checkbox"] {
 .data-table td {
   font-variant-numeric: tabular-nums;
 }
-
 
 /*-------------------------------------------end -------------------------*/

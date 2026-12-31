@@ -49,15 +49,15 @@ function connection(error: string): Label | null {
       "Reconnecting to the server. No need to refresh the page.",
       "កំពុងភ្ជាប់ឡើងវិញ… មិនចាំបាច់ refresh ទេ។",
     ];
+  if (/server|connection was interrupted|invalid response/i.test(error))
+    return [
+      "Server error. Changes are kept on this device and retried automatically.",
+      "ម៉ាស៊ីនមេមានបញ្ហា។ ការកែប្រែរក្សាទុកក្នុងឧបករណ៍នេះ ហើយនឹងព្យាយាមម្ដងទៀតដោយស្វ័យប្រវត្តិ។",
+    ];
   if (/working from this device|saved data/i.test(error))
     return [
       "Offline. Showing data saved on this device.",
       "ក្រៅបណ្ដាញ។ បង្ហាញទិន្នន័យដែលបានរក្សាទុកក្នុងឧបករណ៍នេះ។",
-    ];
-  if (/server is not answering/i.test(error))
-    return [
-      "The server is not answering. Changes are kept and sent automatically.",
-      "ម៉ាស៊ីនមេមិនឆ្លើយតប។ ការកែប្រែនៅរក្សាទុក ហើយនឹងផ្ញើដោយស្វ័យប្រវត្តិ។",
     ];
   if (/saved on this device/i.test(error))
     return [
@@ -73,8 +73,12 @@ function connection(error: string): Label | null {
 }
 
 const OFFLINE_FALLBACK: Label = [
-  "Offline. Changes are saved on this device and will retry when online.",
-  "ក្រៅបណ្ដាញ។ ការកែប្រែបានរក្សាទុកក្នុងឧបករណ៍នេះ ហើយនឹងព្យាយាមម្ដងទៀតពេលមានអ៊ីនធឺណិតវិញ។",
+  "No internet. Changes are saved on this device and will retry when online.",
+  "គ្មានអ៊ីនធឺណិត។ ការកែប្រែបានរក្សាទុកក្នុងឧបករណ៍នេះ ហើយនឹងព្យាយាមម្ដងទៀតពេលមានអ៊ីនធឺណិតវិញ។",
+];
+const SERVER_FALLBACK: Label = [
+  "Server error. Changes are kept on this device and retried automatically.",
+  "ម៉ាស៊ីនមេមានបញ្ហា។ ការកែប្រែរក្សាទុកក្នុងឧបករណ៍នេះ ហើយនឹងព្យាយាមម្ដងទៀតដោយស្វ័យប្រវត្តិ។",
 ];
 
 const signedOut = (error: string) => /sign in|session expired/i.test(error);
@@ -127,8 +131,12 @@ export function SyncStatus() {
   const expired = state.status === "error" && signedOut(state.error);
   const reason = blocked
     ? refusal(state.error)
-    : connection(state.error) ??
-      (state.status === "offline" ? OFFLINE_FALLBACK : null);
+    : (connection(state.error) ??
+      (state.status === "offline"
+        ? OFFLINE_FALLBACK
+        : state.status === "server-error"
+          ? SERVER_FALLBACK
+          : null));
   const waiting = [
     ...new Set(
       pendingItems().flatMap((item) =>
@@ -155,10 +163,15 @@ export function SyncStatus() {
           ])
         : state.status === "offline"
           ? l(["Offline", "ក្រៅបណ្ដាញ"])
-          : l(["Saving…", "កំពុងរក្សាទុក…"]);
+          : state.status === "server-error"
+            ? l([
+                "Server error — retrying",
+                "ម៉ាស៊ីនមេមានបញ្ហា — កំពុងព្យាយាមម្ដងទៀត",
+              ])
+            : l(["Saving…", "កំពុងរក្សាទុក…"]);
     return (
       <div
-        className="sync-notice"
+        className={`sync-notice ${state.status === "server-error" ? "server" : ""}`}
         role="status"
         title={reason ? l(reason) : undefined}
       >

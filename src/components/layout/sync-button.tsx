@@ -1,31 +1,16 @@
 "use client";
 import { notify } from "@/lib/toast";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { useLanguage, type Label } from "@/i18n";
 import { downloadText } from "@/lib/csv";
 import { flush, pendingBackup, pendingItems, useSyncStatus } from "@/lib/sync";
+import { useOnline } from "@/lib/use-online";
 import { AREA, cleanKey } from "./sync-areas";
-
-/** Whether the browser has a network connection right now. */
-function useOnline() {
-  return useSyncExternalStore(
-    (onChange) => {
-      window.addEventListener("online", onChange);
-      window.addEventListener("offline", onChange);
-      return () => {
-        window.removeEventListener("online", onChange);
-        window.removeEventListener("offline", onChange);
-      };
-    },
-    () => navigator.onLine,
-    () => true,
-  );
-}
 
 type Look = {
   icon: "cloud" | "cloudOff" | "refresh" | "alert";
-  tone: "ok" | "busy" | "offline" | "error";
+  tone: "ok" | "busy" | "offline" | "server" | "error";
   label: Label;
   note: Label;
 };
@@ -60,7 +45,10 @@ export function SyncButton({
   const waited = useRef(0);
   useEffect(() => {
     // Only work that had to wait (offline / server down), not every sale.
-    if (pending > 0 && (!online || state.status === "offline"))
+    if (
+      pending > 0 &&
+      (!online || state.status === "offline" || state.status === "server-error")
+    )
       waited.current = Math.max(waited.current, pending);
     else if (state.status === "synced" && waited.current > 0) {
       notify(
@@ -93,35 +81,45 @@ export function SyncButton({
               "គ្មានអ៊ីនធឺណិត។ អាចលក់បន្តបាន៖ ការលក់រក្សាទុកក្នុងឧបករណ៍នេះ ហើយផ្ញើដោយស្វ័យប្រវត្តិពេលមានអ៊ីនធឺណិតវិញ។",
             ],
           }
-        : state.status === "reconnecting"
+        : state.status === "server-error"
           ? {
-              icon: "refresh",
-              tone: "busy",
-              label: ["Reconnecting…", "កំពុងភ្ជាប់ឡើងវិញ…"],
+              icon: "alert",
+              tone: "server",
+              label: ["Server error", "ម៉ាស៊ីនមេមានបញ្ហា"],
               note: [
-                "Checking the server for changes. No need to refresh the page.",
-                "កំពុងពិនិត្យម៉ាស៊ីនមេរកការកែប្រែ។ មិនចាំបាច់ refresh ទំព័រទេ។",
+                "The server returned an error. You can keep selling: changes are kept on this device and retried automatically.",
+                "ម៉ាស៊ីនមេមានបញ្ហា។ អាចលក់បន្តបាន៖ ការកែប្រែរក្សាក្នុងឧបករណ៍នេះ ហើយនឹងផ្ញើម្ដងទៀតដោយស្វ័យប្រវត្តិ។",
               ],
             }
-        : state.status === "syncing" || pending > 0
-          ? {
-              icon: "refresh",
-              tone: "busy",
-              label: ["Saving…", "កំពុងរក្សាទុក…"],
-              note: [
-                "Sending the changes made on this device to the server.",
-                "កំពុងផ្ញើការកែប្រែពីឧបករណ៍នេះទៅម៉ាស៊ីនមេ។",
-              ],
-            }
-          : {
-              icon: "cloud",
-              tone: "ok",
-              label: ["Saved", "បានរក្សាទុក"],
-              note: [
-                "Everything is saved on the server.",
-                "ទិន្នន័យទាំងអស់បានរក្សាទុកនៅម៉ាស៊ីនមេ។",
-              ],
-            };
+          : state.status === "reconnecting"
+            ? {
+                icon: "refresh",
+                tone: "busy",
+                label: ["Reconnecting…", "កំពុងភ្ជាប់ឡើងវិញ…"],
+                note: [
+                  "Checking the server for changes. No need to refresh the page.",
+                  "កំពុងពិនិត្យម៉ាស៊ីនមេរកការកែប្រែ។ មិនចាំបាច់ refresh ទំព័រទេ។",
+                ],
+              }
+            : state.status === "syncing" || pending > 0
+              ? {
+                  icon: "refresh",
+                  tone: "busy",
+                  label: ["Saving…", "កំពុងរក្សាទុក…"],
+                  note: [
+                    "Sending the changes made on this device to the server.",
+                    "កំពុងផ្ញើការកែប្រែពីឧបករណ៍នេះទៅម៉ាស៊ីនមេ។",
+                  ],
+                }
+              : {
+                  icon: "cloud",
+                  tone: "ok",
+                  label: ["Saved", "បានរក្សាទុក"],
+                  note: [
+                    "Everything is saved on the server.",
+                    "ទិន្នន័យទាំងអស់បានរក្សាទុកនៅម៉ាស៊ីនមេ។",
+                  ],
+                };
 
   return (
     <div className={`sync-button ${look.tone}`} ref={box}>
@@ -159,11 +157,21 @@ export function SyncButton({
                 <b>{l(["Offline data", "ទិន្នន័យ Offline"])}</b>
                 <span>{l(look.label)}</span>
               </div>
-              <span className={`sync-badge ${online ? "on" : "off"}`}>
+              <span
+                className={`sync-badge ${
+                  !online
+                    ? "off"
+                    : state.status === "server-error"
+                      ? "warn"
+                      : "on"
+                }`}
+              >
                 <i />
-                {online
-                  ? l(["Online", "កំពុងតភ្ជាប់"])
-                  : l(["Offline", "គ្មានអ៊ីនធឺណិត"])}
+                {!online
+                  ? l(["Offline", "គ្មានអ៊ីនធឺណិត"])
+                  : state.status === "server-error"
+                    ? l(["Server error", "ម៉ាស៊ីនមេមានបញ្ហា"])
+                    : l(["Online", "កំពុងតភ្ជាប់"])}
               </span>
               <button
                 type="button"

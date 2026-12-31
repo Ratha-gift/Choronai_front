@@ -1,18 +1,11 @@
 "use client";
-import { useSyncExternalStore } from "react";
+import { useSyncStatus } from "@/lib/sync";
 
-/** Whether the browser has a network connection right now. */
+/**
+ * Whether the server is reachable, based on real sync/health results instead of
+ * navigator.onLine (which iOS Safari can report false while the network works).
+ */
 export function useOnline() {
-  return useSyncExternalStore(
-    (onChange) => {
-      window.addEventListener("online", onChange);
-      window.addEventListener("offline", onChange);
-      return () => {
-        window.removeEventListener("online", onChange);
-        window.removeEventListener("offline", onChange);
-      };
-    },
-    () => navigator.onLine,
-    () => true,
-  );
+  const { status } = useSyncStatus();
+  return status !== "offline";
 }

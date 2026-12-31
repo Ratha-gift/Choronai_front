@@ -7,7 +7,6 @@ import { usePermissions } from "@/features/settings/permissions";
 import { useLanguage } from "@/i18n";
 import { useSyncStatus } from "@/lib/sync";
 import { notify } from "@/lib/toast";
-import { useOnline } from "@/lib/use-online";
 
 /**
  * Offline mode only supports selling, so other pages hand over to the POS.
@@ -19,13 +18,12 @@ import { useOnline } from "@/lib/use-online";
 export function OfflinePosRedirect() {
   const router = useRouter();
   const pathname = usePathname();
-  const online = useOnline();
   const { status } = useSyncStatus();
   const { canOpen } = usePermissions();
   const { l } = useLanguage();
   const [shown, setShown] = useState(false);
   const canSell = canOpen("pos");
-  const offline = !online || status === "offline";
+  const offline = status === "offline";
   const target = shouldOpenPos(pathname, offline, canSell);
 
   if (pathname === POS_PATH) {

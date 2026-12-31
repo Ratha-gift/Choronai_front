@@ -9,7 +9,12 @@ import {
   readStored,
   writeStored,
 } from "@/lib/store";
-import { connectWorkspace, pollWorkspace, refreshWorkspace } from "@/lib/sync";
+import {
+  checkConnection,
+  connectWorkspace,
+  pollWorkspace,
+  refreshWorkspace,
+} from "@/lib/sync";
 import { claimTabLeader, releaseTabLeader } from "@/lib/sync-tabs";
 import type { Session } from "@/lib/auth";
 import { SyncStatus } from "./sync-status";
@@ -55,15 +60,19 @@ export function AppHosts() {
       claimTabLeader();
       void refreshWorkspace();
     };
-    const online = () => pollWorkspace(true);
+    // Browser online/offline events are only hints: confirm with /api/health
+    // instead of trusting navigator.onLine (which is unreliable on iOS Safari).
+    const connectionHint = () => void checkConnection();
     const leave = () => releaseTabLeader();
     const timer = setInterval(tick, 15_000);
-    window.addEventListener("online", online);
+    window.addEventListener("online", connectionHint);
+    window.addEventListener("offline", connectionHint);
     document.addEventListener("visibilitychange", shown);
     window.addEventListener("pagehide", leave);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("online", online);
+      window.removeEventListener("online", connectionHint);
+      window.removeEventListener("offline", connectionHint);
       document.removeEventListener("visibilitychange", shown);
       window.removeEventListener("pagehide", leave);
     };
