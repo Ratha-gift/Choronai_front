@@ -1,5 +1,11 @@
 "use client";
-import { useCallback, useEffect, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
 import { Modal } from "@/components/ui/modal";
@@ -9,16 +15,22 @@ import { shopBranchForWarehouse } from "@/features/settings/branch-tree";
 import { useSettings } from "@/features/settings/store";
 import { useLanguage, type Label } from "@/i18n";
 import {
-  formatDate,
+  displayCurrency,
   formatMoney,
   formatNumber,
   formatUsd,
   toNumber,
 } from "@/lib/format";
+import { printElementViaAgent } from "@/lib/print-agent";
+import { notify } from "@/lib/toast";
 import type { OnlineOrder } from "./api";
-import { ORDER_CHANNELS, orderStatusLabel } from "./labels";
+import { orderStatusLabel } from "./labels";
 
 const pad2 = (value: number) => String(value).padStart(2, "0");
+
+/** formatMoney puts the sign inside the currency prefix, so keep it outside. */
+const signedMoney = (value: number) =>
+  `${value < 0 ? "-" : ""}${formatMoney(Math.abs(value))}`;
 
 // Print preview can snapshot before a face used only by the print layout is
 // ready, and a missing Noto Sans Khmer falls back to a local font whose Latin
@@ -33,91 +45,12 @@ const PRINT_FONTS = [
   '700 13px "Inter"',
 ];
 const PRINT_SAMPLE = "កខគឃចឆ ABC abc 0123 ៛$.,—";
-const PAGE_STYLE_ID = "order-slip-page";
 
-const removePageStyle = () => {
-  document.getElementById(PAGE_STYLE_ID)?.remove();
-};
-
-const setPageHeight = (heightMm: number) => {
-  removePageStyle();
-  const style = document.createElement("style");
-  style.id = PAGE_STYLE_ID;
-  style.textContent =
-    `@page { size: 80mm ${heightMm}mm; margin: 0; }\n` +
-    `@page receipt { size: 80mm ${heightMm}mm; margin: 0; }`;
-  document.head.appendChild(style);
-};
-
-// Base + print rules from every loaded sheet, with the @media print wrappers
-// removed, so a hidden iframe lays the slip out exactly as the printer will.
-function printLayoutCss() {
-  let out = "";
-  for (const sheet of Array.from(document.styleSheets)) {
-    let rules: CSSRuleList | null = null;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue;
-    }
-    if (!rules) continue;
-    for (const rule of Array.from(rules)) {
-      if (rule instanceof CSSMediaRule) {
-        if (/\bprint\b/i.test(rule.media.mediaText)) {
-          for (const inner of Array.from(rule.cssRules)) {
-            out += `${inner.cssText}\n`;
-          }
-        }
-      } else if (!(rule instanceof CSSImportRule)) {
-        out += `${rule.cssText}\n`;
-      }
-    }
-  }
-  return out;
-}
-
-// An 80 mm slip on a roll printer should feed only as much paper as it uses.
-// Measure the print layout in an off-screen iframe and shrink the page box to
-// match; falls back to the 297 mm named page when measuring is unavailable.
-async function measurePrintHeightMm(slip: HTMLElement): Promise<number | null> {
-  const frame = document.createElement("iframe");
-  frame.setAttribute("aria-hidden", "true");
-  frame.style.cssText =
-    "position:fixed;left:-10000px;top:0;width:80mm;height:2000px;border:0;visibility:hidden;";
-  try {
-    document.body.appendChild(frame);
-    const doc = frame.contentDocument;
-    if (!doc) return null;
-    doc.open();
-    doc.write(
-      `<!doctype html><html><head><meta charset="utf-8"><base href="${location.origin}/"><style>${printLayoutCss()}\nhtml,body{margin:0!important;padding:0!important;background:#fff!important;overflow:hidden!important;}</style></head><body></body></html>`,
-    );
-    doc.close();
-    const clone = slip.cloneNode(true) as HTMLElement;
-    doc.body.appendChild(clone);
-    const fonts = (doc as Document & { fonts?: FontFaceSet }).fonts;
-    if (fonts?.load) {
-      await Promise.race([
-        Promise.all(
-          PRINT_FONTS.map((font) => fonts.load(font, PRINT_SAMPLE)),
-        ).catch(() => []),
-        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
-      ]);
-    }
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
-    const height = clone.getBoundingClientRect().height;
-    if (!height) return null;
-    return Math.ceil((height * 25.4) / 96) + 2;
-  } catch {
-    return null;
-  } finally {
-    frame.remove();
-  }
-}
-
-function printWithFonts(holder: HTMLElement | null) {
+// Wait for the print faces, then let the browser print on the printer's own
+// paper. Chrome ignores a CSS page height when choosing thermal roll media
+// (it centers or scales the logical page instead), so the page setup lives in
+// CSS as margin 0 on the printer's default roll size.
+function printWithFonts() {
   const fonts = document.fonts;
   const loads = fonts?.load
     ? Promise.all(
@@ -126,28 +59,45 @@ function printWithFonts(holder: HTMLElement | null) {
     : Promise.resolve();
   const ready = Promise.all([loads, fonts?.ready ?? Promise.resolve()]);
   const cap = new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
-  void Promise.race([ready, cap]).then(async () => {
-    const slip = holder?.querySelector<HTMLElement>(".receipt") ?? null;
-    if (slip) {
-      const heightMm = await measurePrintHeightMm(slip);
-      if (heightMm) setPageHeight(heightMm);
-    }
+  void Promise.race([ready, cap]).then(() => {
     window.print();
   });
 }
 
 /**
+ * The rules are drawn as short segments instead of a dashed border: the print
+ * agent paints the slip onto a canvas, and the canvas bridge only knows solid
+ * borders, so a dashed CSS rule would print as one unbroken line.
+ */
+function SlipRule({ fine = false }: { fine?: boolean }) {
+  return (
+    <div
+      className={fine ? "slip-rule is-fine" : "slip-rule"}
+      aria-hidden="true"
+    >
+      {Array.from({ length: 26 }, (_, index) => (
+        <i key={index} />
+      ))}
+    </div>
+  );
+}
+
+/**
  * 80 mm order form ("លិខិតបញ្ជាទិញ") for the branch, printed before the
- * customer pays. Follows the layout of the shop's old paper order form.
+ * customer pays. One auto-printed column: the order key and the customer on
+ * top, the items with their weights, then the amount due and its Khmer
+ * equivalent.
  */
 export function OrderSlip({
   order,
   onClose,
   autoPrint = false,
+  silentPrintOnly = false,
 }: {
   order: OnlineOrder;
   onClose: () => void;
   autoPrint?: boolean;
+  silentPrintOnly?: boolean;
 }) {
   const { l, t } = useLanguage();
   const [system] = useSettings("system");
@@ -166,33 +116,68 @@ export function OrderSlip({
     shopBranchForWarehouse(warehouseRow, branches) ??
     branches.find((row) => String(row.name) === String(order.branch ?? ""));
   const info = branchReceipt(branchRow);
+  const nameKm = String(branchRow?.nameKm ?? "").trim();
+  const nameEn = String(branchRow?.name ?? "").trim();
   const siteName =
     info.name ||
     String(order.branch || order.warehouse || system.siteName || "CHORONAI");
+  // The photo layout leads with the Latin name and keeps the Khmer one under
+  // it; a branch with a single name prints that name once.
+  const headName = nameEn || siteName;
+  const subName = nameKm && nameKm !== nameEn ? nameKm : "";
 
+  const slipRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
-  const holderRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     closeRef.current = onClose;
   }, [onClose]);
   const print = useCallback(() => {
-    void printWithFonts(holderRef.current);
+    printWithFonts();
   }, []);
   useEffect(() => {
+    let cancelled = false;
     const done = () => {
-      removePageStyle();
       closeRef.current();
     };
     window.addEventListener("afterprint", done);
     const timer = autoPrint
-      ? window.setTimeout(() => void printWithFonts(holderRef.current), 300)
+      ? window.setTimeout(() => {
+          const el = slipRef.current;
+          void (el ? printElementViaAgent(el) : Promise.resolve(false)).then(
+            (ok) => {
+              if (cancelled) return;
+              if (ok) closeRef.current();
+              else if (silentPrintOnly) {
+                notify(
+                  l([
+                    "Print Agent failed to print this slip.",
+                    "Print Agent បោះពុម្ពសន្លឹកនេះមិនជោគជ័យទេ។",
+                  ]),
+                  "error",
+                );
+                closeRef.current();
+              } else printWithFonts();
+            },
+          );
+        }, 300)
       : undefined;
     return () => {
+      cancelled = true;
       window.removeEventListener("afterprint", done);
       window.clearTimeout(timer);
-      removePageStyle();
     };
-  }, [autoPrint]);
+  }, [autoPrint, l, silentPrintOnly]);
+
+  // The paper length is what the roll gets, so it is read off the laid-out
+  // slip instead of counted from the lines. Printing it adds its own line, so
+  // the measurement settles on the second pass, with the footer included.
+  const [lengthMm, setLengthMm] = useState(0);
+  useLayoutEffect(() => {
+    const el = slipRef.current;
+    if (!el) return;
+    const next = Math.round((el.offsetHeight * 25.4) / 96);
+    if (next !== lengthMm) setLengthMm(next);
+  }, [lengthMm]);
 
   const itemsTotal = order.items.reduce(
     (sum, line) => sum + Number(line.quantity) * Number(line.price),
@@ -200,93 +185,81 @@ export function OrderSlip({
   );
   const customer = order.customerName || order.customer || "";
   const warnings = Array.isArray(order.warnings) ? order.warnings : [];
-  const channel = String(order.channel || "online");
 
   const created = order.createdAt ? new Date(order.createdAt) : null;
   const validCreated =
     created && !Number.isNaN(created.getTime()) ? created : null;
-  const dateLine = validCreated
-    ? l([
-        `${pad2(validCreated.getDate())}/${pad2(validCreated.getMonth() + 1)}/${validCreated.getFullYear()}`,
-        `${pad2(validCreated.getDate())} ខែ ${pad2(validCreated.getMonth() + 1)} ឆ្នាំ ${validCreated.getFullYear()}`,
-      ])
+  const dateText = validCreated
+    ? `${pad2(validCreated.getDate())}/${pad2(validCreated.getMonth() + 1)}/${validCreated.getFullYear()}`
     : "—";
-  const clock = (value?: string | null) =>
-    value ? formatDate(value, true).slice(-5) : "";
-  const times: [Label, string][] = [
-    [["Receive time", "ម៉ោងទទួល"], clock(order.createdAt)],
-    [["Forward time", "ម៉ោងបញ្ជូនបន្ត"], clock(order.acceptedAt)],
-    [["Dispatch time", "ម៉ោងដឹកចេញ"], clock(order.readyAt)],
-    [["Arrival time", "ម៉ោងដឹកដល់"], clock(order.completedAt)],
+  const clock = (value?: string | null) => {
+    if (!value) return "";
+    const at = new Date(value);
+    return Number.isNaN(at.getTime())
+      ? ""
+      : `${pad2(at.getHours())}:${pad2(at.getMinutes())}:${pad2(at.getSeconds())}`;
+  };
+  const metaRows: [Label, string][] = [
+    [["Order No.", "លេខបញ្ជា"], order.reference],
+    [["Date", "កាលបរិច្ឆេទ"], dateText],
+    [["Order time", "ម៉ោងធ្វើបញ្ជា"], clock(order.createdAt)],
+    [["Taken by", "អ្នកទំលាក់"], order.createdBy || ""],
+    [["Status", "ស្ថានភាព"], l(orderStatusLabel(order.status))],
+    [["Name", "ឈ្មោះ"], customer],
+    [["Phone", "ទូរស័ព្ទ"], order.customerPhone || ""],
+    [["Location", "ទីតាំង"], order.deliveryAddress || ""],
+    [
+      ["House / Street", "លេខផ្ទះ / លេខផ្លូវ"],
+      [order.houseNo, order.streetNo].filter(Boolean).join(" · "),
+    ],
   ];
-  const staff: [Label, string][] = [
-    [["Order taker", "អ្នកទំលាក់"], order.createdBy || ""],
-    [["Receiver", "អ្នកទទួល"], order.acceptedBy || ""],
-    [["Cashier", "អ្នកគិតលុយ"], order.completedBy || ""],
-    [["Driver", "អ្នកដឹក"], ""],
-    [["Cutter", "អ្នកហាន់"], ""],
+  const meta = metaRows.filter(([, value]) => value);
+  const adjustmentRows: [Label, number][] = [
+    [[t.subtotal, t.subtotal], itemsTotal],
+    [["Discount", "បញ្ចុះតម្លៃ"], -toNumber(order.discount)],
+    [[t.orderTax, t.orderTax], toNumber(order.orderTax)],
+    [[t.shipping, t.shipping], toNumber(order.shipping)],
   ];
+  const adjustments = adjustmentRows.filter(([, value]) => value !== 0);
+
+  const grand = toNumber(order.grandTotal);
+  const inUsd = displayCurrency().code === "USD";
+  const mainAmount = inUsd ? formatUsd(grand, rate) : riel(grand);
+  const otherAmount = inUsd ? riel(grand) : formatUsd(grand, rate);
+  const otherLabel: Label = inUsd
+    ? ["KHR equivalent", "សមមូលប្រាក់ខ្មែរ"]
+    : ["USD equivalent", "សមមូលប្រាក់ដុល្លារ"];
 
   const slip = (
-    <div className="receipt print-area order-slip order-form">
-      <div className="receipt-head">
-        <b>{siteName}</b>
-        {info.address && <span>{info.address}</span>}
-        {info.phone && <span>Tel: {info.phone}</span>}
-        {info.vat && <span>VAT: {info.vat}</span>}
-      </div>
-      <h2 className="order-form-title">{l(["ORDER FORM", "លិខិតបញ្ជាទិញ"])}</h2>
-      <p className="order-form-ref">
-        <span>{t.referenceNo}:</span>
-        <b>{order.reference}</b>
-        <span>· {l(orderStatusLabel(order.status))}</span>
-      </p>
-      <div className="order-form-fields">
-        <p>
-          <span>{l(["Date", "ថ្ងៃទី"])}</span>
-          <b>{dateLine}</b>
-        </p>
-        <p>
-          <span>{l(["Name", "ឈ្មោះ"])}</span>
-          <b>{customer}</b>
-        </p>
-        <p>
-          <span>{l(["Phone", "លេខទូរស័ព្ទ"])}</span>
-          <b>{order.customerPhone || ""}</b>
-        </p>
-        <p className="order-form-channel">
-          <span>Order / ហាង</span>
-          <span className="order-form-channel-opts">
-            {ORDER_CHANNELS.map((item) => (
-              <b
-                key={item.value}
-                className={channel === item.value ? "on" : ""}
-              >
-                {channel === item.value ? "☑" : "☐"} {l(item.label)}
-              </b>
-            ))}
-          </span>
-        </p>
-        <p>
-          <span>{l(["Location", "ទីតាំង"])}</span>
-          <b>{order.deliveryAddress || ""}</b>
-        </p>
-        <p>
-          <span>{l(["House No.", "លេខផ្ទះ"])}</span>
-          <b>{order.houseNo || ""}</b>
-        </p>
-        <p>
-          <span>{l(["Street No.", "លេខផ្លូវ"])}</span>
-          <b>{order.streetNo || ""}</b>
-        </p>
-        {order.note && (
-          <p>
-            <span>{l(["Note", "កំណត់ចំណាំ"])}</span>
-            <b>{order.note}</b>
-          </p>
+    <div ref={slipRef} className="receipt print-area order-slip slip-sheet">
+      <div className="slip-head">
+        <b>{headName}</b>
+        {subName && <span>{subName}</span>}
+        <small>
+          {l(["ORDER FORM · 80MM SLIP", "លិខិតបញ្ជាទិញ · សន្លឹក 80mm"])}
+        </small>
+        {(info.phone || info.vat) && (
+          <small>
+            {[
+              info.phone && `Tel: ${info.phone}`,
+              info.vat && `VAT: ${info.vat}`,
+            ]
+              .filter(Boolean)
+              .join("  ·  ")}
+          </small>
         )}
       </div>
-      <table>
+      <SlipRule />
+      <div className="slip-meta">
+        {meta.map(([label, value]) => (
+          <p key={label[0]}>
+            <span>{l(label)}</span>
+            <b>{value}</b>
+          </p>
+        ))}
+      </div>
+      <SlipRule />
+      <table className="slip-items">
         <thead>
           <tr className="receipt-cols">
             <th>Nº</th>
@@ -303,11 +276,11 @@ export function OrderSlip({
               <td>
                 {line.name || line.productId}
                 {line.note && (
-                  <small className="order-form-item-note">{line.note}</small>
+                  <small className="slip-item-note">{line.note}</small>
                 )}
               </td>
               <td className="num">
-                {formatNumber(line.quantity, 3)}
+                {formatNumber(Number(line.quantity), 3)}
                 {line.unit && <small>{line.unit}</small>}
               </td>
               <td className="num">{formatMoney(line.price)}</td>
@@ -317,69 +290,48 @@ export function OrderSlip({
             </tr>
           ))}
         </tbody>
-        <tfoot>
-          <tr>
-            <td colSpan={4}>{t.subtotal}</td>
-            <td className="num">{formatMoney(itemsTotal)}</td>
-          </tr>
-          {!!order.discount && (
-            <tr>
-              <td colSpan={4}>{l(["Discount", "បញ្ចុះតម្លៃ"])}</td>
-              <td className="num">-{formatMoney(order.discount)}</td>
-            </tr>
-          )}
-          {!!order.orderTax && (
-            <tr>
-              <td colSpan={4}>{t.orderTax}</td>
-              <td className="num">{formatMoney(order.orderTax)}</td>
-            </tr>
-          )}
-          {!!order.shipping && (
-            <tr>
-              <td colSpan={4}>{t.shipping}</td>
-              <td className="num">{formatMoney(order.shipping)}</td>
-            </tr>
-          )}
-          <tr className="strong grand">
-            <td colSpan={4}>{t.grandTotal} (USD)</td>
-            <td className="num">
-              <b className="receipt-grand">
-                {formatUsd(order.grandTotal, rate)}
-              </b>
-            </td>
-          </tr>
-          <tr className="strong grand">
-            <td colSpan={4}>{t.grandTotal} (KHR)</td>
-            <td className="num">
-              <b className="receipt-grand">{riel(order.grandTotal)}</b>
-            </td>
-          </tr>
-        </tfoot>
       </table>
+      {order.note && (
+        <div className="slip-note">
+          <b>{l(["Note", "ចំណាំ"])}: </b>
+          <span>{order.note}</span>
+        </div>
+      )}
       {warnings.length > 0 && (
-        <div className="order-slip-warnings">
-          <b>{l(["Stock warning", "ប្រកាសស្តុក"])}</b>
-          {warnings.map((warning, index) => (
-            <p key={index}>• {warning}</p>
+        <div className="slip-note">
+          <b>{l(["Stock warning", "ប្រកាសស្តុក"])}: </b>
+          <span>{warnings.join(" · ")}</span>
+        </div>
+      )}
+      {adjustments.length > 0 && (
+        <div className="slip-meta slip-adjust">
+          {adjustments.map(([label, value]) => (
+            <p key={label[0]}>
+              <span>{l(label)}</span>
+              <b>{signedMoney(value)}</b>
+            </p>
           ))}
         </div>
       )}
-      <div className="order-form-times">
-        {times.map(([label, value]) => (
-          <p key={label[0]}>
-            <span>{l(label)}</span>
-            <b>{value}</b>
-          </p>
-        ))}
+      <SlipRule />
+      <div className="slip-total">
+        <span>
+          {l(["Total due", "សរុបត្រូវបង់"])} ({inUsd ? "USD" : "KHR"}):
+        </span>
+        <b>{mainAmount}</b>
       </div>
-      <div className="order-form-staff">
-        {staff.map(([label, value]) => (
-          <p key={label[0]}>
-            <span>{l(label)}</span>
-            <b>{value}</b>
-          </p>
-        ))}
+      <div className="slip-equiv">
+        <span>{l(otherLabel)}:</span>
+        <b>{otherAmount}</b>
       </div>
+      <SlipRule fine />
+      <p className="slip-foot">
+        {order.reference}
+        {lengthMm > 0 && ` · ${l(["length", "ប្រវែងសរុប"])} ${lengthMm}mm`}
+      </p>
+      <p className="slip-thanks">
+        {l(["Thank you! Fast delivery", "សូមអរគុណ! ដឹកជញ្ជូនឆាប់រហ័ស"])}
+      </p>
       <p className="receipt-thanks">
         {l([
           "Order form — payment not collected yet",
@@ -390,16 +342,14 @@ export function OrderSlip({
   );
 
   // The printed slip always comes from this off-screen holder: it sits
-  // outside any <dialog>, so the 80 mm named page applies (a dialog is in the
-  // top layer and Chrome ignores its named page), and auto-printed slips go
-  // straight to the printer without a preview dialog.
+  // outside any <dialog>, so the receipt page rules apply to it (a dialog is in
+  // the top layer), and auto-printed slips go straight to the printer without
+  // a preview dialog.
   const printPortal =
     typeof document === "undefined"
       ? null
       : createPortal(
-          <div className="order-slip-auto" ref={holderRef}>
-            {slip}
-          </div>,
+          <div className="order-slip-auto">{slip}</div>,
           document.body,
         );
 

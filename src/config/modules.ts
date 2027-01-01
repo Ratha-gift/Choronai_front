@@ -166,6 +166,7 @@ export const groups: NavGroup[] = [
         "lock",
       ),
       m("settings/printers", "List Printers", "ម៉ាស៊ីនបោះពុម្ព", "print"),
+      m("settings/print-agent", "Print Agent", "ម៉ាស៊ីនបោះពុម្ព Auto", "print"),
       m("settings/email-templates", "Email Templates", "គំរូអ៊ីមែល", "mail"),
     ],
   },

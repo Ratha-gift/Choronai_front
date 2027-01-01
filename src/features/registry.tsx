@@ -39,6 +39,7 @@ import { GroupPermissions } from "./settings/group-permissions";
 import { SettingsPage } from "./settings/settings-page";
 import { MobileAppSettingsPage } from "./settings/mobile-app-settings-page";
 import { ScaleSettingsPage } from "./settings/scale-settings-page";
+import { PrintAgentSettingsPage } from "./settings/print-agent-panel";
 import { ReturnForm } from "./transactions/return-form";
 import { TransactionForm } from "./transactions/transaction-form";
 import { UsersPage } from "./users/users-page";
@@ -98,6 +99,7 @@ const PAGES: Record<string, (params: string[]) => ReactNode> = {
   "settings/logo": () => <ChangeLogo />,
   "settings/mobile": () => <MobileAppSettingsPage />,
   "settings/scale": () => <ScaleSettingsPage />,
+  "settings/print-agent": () => <PrintAgentSettingsPage />,
   "settings/email-templates": () => <EmailTemplates />,
   "settings/group-permissions/edit": ([id]) => (
     <GroupPermissions key={id} groupId={id} />

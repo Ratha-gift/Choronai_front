@@ -1079,6 +1079,7 @@ export function BranchBoard({
               title={l(["Receipt", "បង្កាន់ដៃ"])}
               onClose={() => setPaidReceipt(null)}
               autoPrint
+              usePrintAgent
               logo={info.logo || logo}
               siteName={info.name || String(system.siteName || "CHORONAI")}
               address={info.address}

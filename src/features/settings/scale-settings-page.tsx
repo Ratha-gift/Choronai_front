@@ -14,7 +14,7 @@ type ScaleDevice = {
   id: string;
   name: string;
   branch: string;
-  protocol: "tcp" | "rs232";
+  protocol: "tcp" | "rs232" | "jhma";
   host: string;
   port: number | null;
   comPort: string;
@@ -31,7 +31,7 @@ type Draft = {
   id?: string;
   name: string;
   branch: string;
-  protocol: "tcp" | "rs232";
+  protocol: "tcp" | "rs232" | "jhma";
   host: string;
   port: string;
   comPort: string;
@@ -119,8 +119,8 @@ export function ScaleSettingsPage() {
 
   // What a label looks like with the rule below.
   const example = useMemo(() => {
-    const prefix = String(values.barcodePrefix ?? "").replace(/\D/g, "") || "22";
-    const pluDigits = Number(values.pluDigits) || 6;
+    const prefix = String(values.barcodePrefix ?? "").replace(/\D/g, "") || "20";
+    const pluDigits = Number(values.pluDigits) || 5;
     const weightDigits = Number(values.weightDigits) || 5;
     const decimals = Number(values.weightDecimals) || 3;
     const plu = "7".padStart(pluDigits, "0");
@@ -180,6 +180,57 @@ export function ScaleSettingsPage() {
       setError(l(["Write a device name.", "សូមសរសេរឈ្មោះឧបករណ៍។"]));
       return;
     }
+    const host = draft.host.trim();
+    if (draft.protocol === "jhma") {
+      if (!host) {
+        setError(
+          l([
+            "Write the JHMA folder on this PC (for example C:\\JHMA). Without it the bridge cannot send PLUs to the scale.",
+            "សរសេរថត JHMA លើកុំព្យូទ័រនេះ (ឧទាហរណ៍ C:\\JHMA)។ បើគ្មានវា Bridge មិនអាចផ្ញើ PLU ទៅជញ្ជីងបានទេ។",
+          ]),
+        );
+        return;
+      }
+      if (!/^([A-Za-z]:[\\/]|\\\\|[\\/])/.test(host)) {
+        setError(
+          l([
+            "The JHMA folder must be a Windows path on this PC, for example C:\\JHMA (not an IP address).",
+            "ថត JHMA ត្រូវជាផ្លូវ Windows លើកុំព្យូទ័រនេះ ឧទាហរណ៍ C:\\JHMA (មិនមែនអាសយដ្ឋាន IP)។",
+          ]),
+        );
+        return;
+      }
+    }
+    if (draft.protocol === "tcp") {
+      if (!host) {
+        setError(
+          l([
+            "Write the scale IP address (for example 192.168.1.50).",
+            "សរសេរ IP របស់ជញ្ជីង (ឧទាហរណ៍ 192.168.1.50)។",
+          ]),
+        );
+        return;
+      }
+      const port = Number(draft.port.trim());
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        setError(
+          l([
+            "The scale port must be a number between 1 and 65535.",
+            "ច្រករបស់ជញ្ជីងត្រូវជាលេខចន្លោះ 1 ដល់ 65535។",
+          ]),
+        );
+        return;
+      }
+    }
+    if (draft.protocol === "rs232" && !draft.comPort.trim()) {
+      setError(
+        l([
+          "Write the COM port (for example COM3).",
+          "សរសេរច្រក COM (ឧទាហរណ៍ COM3)។",
+        ]),
+      );
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -191,8 +242,11 @@ export function ScaleSettingsPage() {
             name,
             branch: draft.branch.trim(),
             protocol: draft.protocol,
-            host: draft.host.trim(),
-            port: draft.port.trim() ? Number(draft.port) : null,
+            host,
+            port:
+              draft.protocol === "tcp" && draft.port.trim()
+                ? Number(draft.port)
+                : null,
             comPort: draft.comPort.trim(),
             baud: draft.baud.trim() ? Number(draft.baud) : 9600,
             enabled: draft.enabled,
@@ -280,10 +334,13 @@ export function ScaleSettingsPage() {
         method: "POST",
         body: JSON.stringify({ deviceIds: target }),
       });
+      const assigned = Number(result?.assigned ?? 0);
       notify(
         l([
-          `Queued ${result?.items ?? 0} PLU(s) for ${result?.queued ?? 0} scale(s). They are applied when the bridge checks in.`,
-          `បានដាក់ជួរ PLU ${result?.items ?? 0} សម្រាប់ជញ្ជីង ${result?.queued ?? 0}។ វានឹងត្រូវអនុវត្តពេល Bridge ត្រួតពិនិត្យ។`,
+          `Queued ${result?.items ?? 0} product(s) for ${result?.queued ?? 0} scale(s). The bridge sends only what changed since the last send.` +
+            (assigned ? ` ${assigned} product(s) got a new PLU.` : ""),
+          `បានដាក់ជួរទំនិញ ${result?.items ?? 0} សម្រាប់ជញ្ជីង ${result?.queued ?? 0}។ Bridge ផ្ញើតែទំនិញដែលបានផ្លាស់ប្តូរតាំងពីផ្ញើចុងក្រោយ។` +
+            (assigned ? ` ទំនិញ ${assigned} បានទទួល PLU ថ្មី។` : ""),
         ]),
         "success",
       );
@@ -344,8 +401,8 @@ export function ScaleSettingsPage() {
       icon="barcode"
       title={l(["Scale / Labels", "ជញ្ជីង / Label"])}
       intro={l([
-        "Price and PLU labels from a label scale (Rongta RLS1000/RLS1100 and similar). Give every weighed product a PLU; the POS reads the printed barcode and weighs the line.",
-        "Label តម្លៃ និង PLU ពីជញ្ជីង (Rongta RLS1000/RLS1100 និងស្រដៀង)។ ដាក់ PLU ឲ្យទំនិញដែលថ្លឹង; POS អានបារកូដដែលបោះពុម្ព ហើយយកទម្ងន់ជាបរិមាណ។",
+        "Price and PLU labels from a label scale (Rongta RLS1000/RLS1100, JingHan via JHMA and similar). Give every weighed product a PLU; the POS reads the printed barcode and weighs the line.",
+        "Label តម្លៃ និង PLU ពីជញ្ជីង (Rongta RLS1000/RLS1100, JingHan តាម JHMA និងស្រដៀង)។ ដាក់ PLU ឲ្យទំនិញដែលថ្លឹង; POS អានបារកូដដែលបោះពុម្ព ហើយយកទម្ងន់ជាបរិមាណ។",
       ])}
     >
       {error && <p className="text-danger">{error}</p>}
@@ -482,7 +539,9 @@ export function ScaleSettingsPage() {
                       <td>
                         {device.protocol === "tcp"
                           ? `${device.host || "?"}:${device.port ?? ""}`
-                          : `${device.comPort || "?"} · ${device.baud}`}
+                          : device.protocol === "jhma"
+                            ? `JHMA · ${device.host || "?"}`
+                            : `${device.comPort || "?"} · ${device.baud}`}
                       </td>
                       <td>
                         {!device.enabled
@@ -522,7 +581,10 @@ export function ScaleSettingsPage() {
                           <button
                             className="btn btn-default"
                             type="button"
-                            onClick={() => setDraft(draftOf(device))}
+                            onClick={() => {
+                              setError("");
+                              setDraft(draftOf(device));
+                            }}
                           >
                             {l(["Edit", "កែ"])}
                           </button>
@@ -552,7 +614,10 @@ export function ScaleSettingsPage() {
               <button
                 className="btn btn-default"
                 type="button"
-                onClick={() => setDraft(blankDraft())}
+                onClick={() => {
+                  setError("");
+                  setDraft(blankDraft());
+                }}
               >
                 {l(["Add scale", "បន្ថែមជញ្ជីង"])}
               </button>
@@ -591,7 +656,10 @@ export function ScaleSettingsPage() {
                       onChange={(event) =>
                         setDraft({
                           ...draft,
-                          protocol: event.target.value as "tcp" | "rs232",
+                          protocol: event.target.value as
+                            | "tcp"
+                            | "rs232"
+                            | "jhma",
                         })
                       }
                     >
@@ -599,6 +667,9 @@ export function ScaleSettingsPage() {
                         {l(["Ethernet (TCP/IP)", "Ethernet (TCP/IP)"])}
                       </option>
                       <option value="rs232">RS232</option>
+                      <option value="jhma">
+                        {l(["JingHan (JHMA)", "JingHan (JHMA)"])}
+                      </option>
                     </select>
                   </Field>
                   {draft.protocol === "tcp" ? (
@@ -623,6 +694,22 @@ export function ScaleSettingsPage() {
                         />
                       </Field>
                     </>
+                  ) : draft.protocol === "jhma" ? (
+                    <Field
+                      label={l([
+                        "JHMA folder on this PC",
+                        "ថត JHMA លើកុំព្យូទ័រនេះ",
+                      ])}
+                    >
+                      <input
+                        className="form-control"
+                        placeholder={"C:\\JHMA"}
+                        value={draft.host}
+                        onChange={(event) =>
+                          setDraft({ ...draft, host: event.target.value })
+                        }
+                      />
+                    </Field>
                   ) : (
                     <>
                       <Field label={l(["COM port", "ច្រក COM"])}>
@@ -662,6 +749,15 @@ export function ScaleSettingsPage() {
                     </select>
                   </Field>
                 </FormGrid>
+                {draft.protocol === "jhma" && (
+                  <p className="help-note">
+                    {l([
+                      "Run JHMA.exe from that folder on the same PC as Choronai Bridge. Updates are written to JHMA_PLU.txt and sent to every online JingHan scale.",
+                      "ដំណើរការ JHMA.exe ពីថតនោះ លើកុំព្យូទ័រតែមួយជាមួយ Choronai Bridge។ ការធ្វើបច្ចុប្បន្នភាពត្រូវសរសេរទៅ JHMA_PLU.txt ហើយផ្ញើទៅជញ្ជីង JingHan ទាំងអស់ដែលភ្ជាប់។",
+                    ])}
+                  </p>
+                )}
+                {error && <p className="text-danger">{error}</p>}
                 <div className="form-actions">
                   <button
                     className="btn btn-primary"

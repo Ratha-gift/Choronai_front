@@ -30,6 +30,7 @@ import { useLanguage } from "@/i18n";
 import { formatDate } from "@/lib/format";
 import { useSession } from "@/lib/auth";
 import { useStored } from "@/lib/store";
+import { POS_LAUNCHER, useStandalone } from "@/lib/standalone";
 import { usePermissions } from "@/features/settings/permissions";
 import { AlertsMenu } from "./alerts-menu";
 import { SyncButton } from "./sync-button";
@@ -134,6 +135,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     true,
   );
   const [mobileOpen, setMobileOpen] = useState(false);
+  const standalone = useStandalone();
   // Phones use the slide-in menu, never the icon rail.
   const isPhone = useMediaQuery("(max-width: 860px)");
   const rail = collapsed && !isPhone;
@@ -242,7 +244,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             <Link
               href="/pos"
               className="hbtn green wide"
+              title={standalone ? l(["Open POS in normal Chrome", "បើក POS ក្នុង Chrome ធម្មតា"]) : undefined}
               onClick={(event) => {
+                if (standalone) {
+                  event.preventDefault();
+                  window.location.href = POS_LAUNCHER;
+                  return;
+                }
                 if (register || !session) return;
                 event.preventDefault();
                 setOpeningRegister(true);
