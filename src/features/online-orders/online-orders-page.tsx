@@ -34,6 +34,7 @@ import {
 import { BranchBoard } from "./branch-board";
 import { ORDER_CHANNELS } from "./labels";
 import { OrderHistory } from "./order-history";
+import { useOnlineOrdersEnabled } from "./settings";
 
 export function errorMessage(error: unknown) {
   if (error instanceof ApiError) return error.message;
@@ -52,6 +53,7 @@ export function OnlineOrdersPage() {
   const hydrated = useHydrated();
   const { l } = useLanguage();
   const { can, warehouseNames } = usePermissions();
+  const onlineOrdersOn = useOnlineOrdersEnabled();
   const warehouses = useCollection("warehouses").rows;
   const canCreate = can("onlineOrders.create");
   const canFulfill = can("onlineOrders.fulfill");
@@ -77,6 +79,22 @@ export function OnlineOrdersPage() {
   );
 
   if (!hydrated) return null;
+  if (!onlineOrdersOn)
+    return (
+      <section className="box no-access" role="alert">
+        <Icon name="lock" size={28} />
+        <h2>{l(["Online Orders is turned off", "ការកម្មង់ Online ត្រូវបានបិទ"])}</h2>
+        <p>
+          {l([
+            "It can be turned on again in Settings → System Settings → Sales → Online Orders.",
+            "អាចបើកវាឡើងវិញនៅ ការកំណត់ → ការកំណត់ប្រព័ន្ធ → ការលក់ → ការកម្មង់ Online។",
+          ])}
+        </p>
+        <Link href="/" className="btn btn-primary">
+          {l(["Back to dashboard", "ត្រឡប់ទៅផ្ទាំងគ្រប់គ្រង"])}
+        </Link>
+      </section>
+    );
   if (!canCreate && !canFulfill && !canView)
     return (
       <section className="box no-access" role="alert">

@@ -60,6 +60,7 @@ import { useSyncStatus } from "@/lib/sync";
 import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
+import { useOnlineOrdersEnabled } from "@/features/online-orders/settings";
 import { PaymentModal, type Payment } from "./payment-modal";
 import { branchReceipt } from "./branch-receipt";
 import { PinModal } from "./pin-modal";
@@ -101,6 +102,7 @@ export function PosPage({ onExit }: { onExit?: () => void } = {}) {
   const hydrated = useHydrated();
   const standalone = useStandalone();
   const { can } = usePermissions();
+  const onlineOrdersOn = useOnlineOrdersEnabled();
   const { l } = useLanguage();
   if (hydrated && standalone)
     return (
@@ -116,9 +118,11 @@ export function PosPage({ onExit }: { onExit?: () => void } = {}) {
         <a href={POS_LAUNCHER} className="btn btn-primary">
           {l(["Open POS in normal Chrome", "បើក POS ក្នុង Chrome ធម្មតា"])}
         </a>{" "}
-        <Link href="/online-orders" className="btn">
-          {l(["Back to Online Orders", "ត្រឡប់ទៅ Online Orders"])}
-        </Link>
+        {onlineOrdersOn && (
+          <Link href="/online-orders" className="btn">
+            {l(["Back to Online Orders", "ត្រឡប់ទៅ Online Orders"])}
+          </Link>
+        )}
       </section>
     );
   if (hydrated && !can("sales.pos"))

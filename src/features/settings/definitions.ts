@@ -226,6 +226,12 @@ export const SYSTEM_SECTIONS: SettingSection[] = [
     id: "sales",
     legend: ["Sales", "ការលក់"],
     fields: [
+      toggle(
+        "onlineOrdersEnabled",
+        "Online Orders",
+        "ការកម្មង់ Online",
+        "enable",
+      ),
       yesNo("overSelling", "Over Selling", "លក់លើសស្តុក", "yes"),
       f("referenceFormat", "Reference Format", "ទម្រង់លេខយោង", "year-month", {
         type: "select",

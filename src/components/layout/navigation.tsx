@@ -18,6 +18,7 @@ import {
   type NavGroup,
 } from "@/config/modules";
 import { Icon } from "@/components/icons";
+import { useOnlineOrdersEnabled } from "@/features/online-orders/settings";
 import { usePermissions } from "@/features/settings/permissions";
 import { useLanguage } from "@/i18n";
 
@@ -39,6 +40,7 @@ export function Navigation({
   const pathname = usePathname();
   // Only the pages the user's group may open (Settings → Group Permissions).
   const { canOpen } = usePermissions();
+  const onlineOrdersOn = useOnlineOrdersEnabled();
   const groups: NavGroup[] = allGroups
     .map((group) => ({
       ...group,
@@ -235,7 +237,7 @@ export function Navigation({
         aria-label={language === "en" ? "Main navigation" : "ម៉ឺនុយចម្បង"}
       >
         {single(DASHBOARD)}
-        {canOpen(ONLINE_ORDERS.id) && single(ONLINE_ORDERS)}
+        {onlineOrdersOn && canOpen(ONLINE_ORDERS.id) && single(ONLINE_ORDERS)}
         {groups.map((group) => {
           const open = !collapsed && expanded.includes(group.id);
           const flown = collapsed && flyout?.id === group.id;

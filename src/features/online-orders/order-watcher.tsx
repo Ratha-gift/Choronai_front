@@ -11,6 +11,7 @@ import { useStored } from "@/lib/store";
 import { notify } from "@/lib/toast";
 import { ApiError, claimOrderSlip, fetchFeed, type OnlineOrder } from "./api";
 import { OrderSlip } from "./order-slip";
+import { useOnlineOrdersEnabled } from "./settings";
 
 const POLL_MS = 5000;
 const BOARD_KEY = "choronai-online-board-branch-v1";
@@ -24,6 +25,7 @@ export function OnlineOrderWatcher() {
   const { l } = useLanguage();
   const warehouses = useCollection("warehouses").rows;
   const { can, warehouseNames } = usePermissions();
+  const onlineOrdersOn = useOnlineOrdersEnabled();
   const [savedBranchId] = useStored<string>(
     `${BOARD_KEY}:${session?.username ?? ""}`,
     "",
@@ -61,6 +63,7 @@ export function OnlineOrderWatcher() {
   }, [allowedWarehouses, savedBranchId]);
 
   const active =
+    onlineOrdersOn &&
     can("onlineOrders.fulfill") &&
     !!warehouseId &&
     !pathname.startsWith("/online-orders");
