@@ -141,6 +141,26 @@ let retryDelay = RETRY_BASE;
 let healthTimer: ReturnType<typeof setTimeout> | undefined;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let tabChannelBound = false;
+let syncing = false;
+let refreshing = false;
+let workspaceReady = false;
+const readyListeners = new Set<() => void>();
+const setReady = (value: boolean) => {
+  if (workspaceReady === value) return;
+  workspaceReady = value;
+  readyListeners.forEach((listener) => listener());
+};
+export const useWorkspaceReady = () =>
+  useSyncExternalStore(
+    (listener) => {
+      readyListeners.add(listener);
+      return () => {
+        readyListeners.delete(listener);
+      };
+    },
+    () => workspaceReady,
+    () => false,
+  );
 let state = { status: "idle", pending: 0, error: "" };
 const listeners = new Set<() => void>();
 const emit = (status: string, error = "") => {
@@ -752,6 +772,9 @@ function replayPending() {
 }
 
 export async function connectWorkspace(user: string, owner: boolean) {
+  setReady(false);
+  syncing = true;
+  try {
   // Drop any plaintext password an older build left in localStorage before
   // the saved outbox is read (and could be sent again).
   scrubStoredPasswords();
@@ -1062,6 +1085,10 @@ export async function connectWorkspace(user: string, owner: boolean) {
   persist();
   emit("synced");
   if (!restored || !remote.unchanged) scheduleCacheSave();
+  } finally {
+    syncing = false;
+    setReady(true);
+  }
 }
 /** Unpacks a workspace snapshot even if a proxy compressed it a second time. */
 async function readWorkspaceJson(response: Response): Promise<RemoteAnswer> {
@@ -1110,11 +1137,12 @@ async function rebase(): Promise<boolean> {
 }
 
 export async function refreshWorkspace() {
-  if (!connected || busy) return;
+  if (!connected || busy || syncing || refreshing) return;
   if (queue.length || Object.keys(draft).length) {
     await flush();
     return;
   }
+  refreshing = true;
   try {
     // Ask only for what was saved after this tab's revision: the Laravel
     // change log answers with those rows, not every collection. A long gap
@@ -1192,6 +1220,8 @@ export async function refreshWorkspace() {
       "No internet. Changes are saved on this device and will retry automatically.",
       "The connection was interrupted. Retrying automatically.",
     );
+  } finally {
+    refreshing = false;
   }
 }
 
@@ -1257,7 +1287,7 @@ function receiveSharedAnswer(
  * queued sales still leave immediately.
  */
 export function pollWorkspace(reconnect = false) {
-  if (!connected || busy) return;
+  if (!connected || busy || syncing || refreshing) return;
   if (queue.length || Object.keys(draft).length) {
     void flush();
     return;
@@ -1287,6 +1317,7 @@ export function pollWorkspace(reconnect = false) {
 export function disconnectWorkspace() {
   seal();
   connected = false;
+  setReady(false);
   if (cacheTimer) clearTimeout(cacheTimer);
   cacheTimer = undefined;
   if (reconnectTimer) clearTimeout(reconnectTimer);

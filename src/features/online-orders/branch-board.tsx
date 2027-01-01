@@ -14,6 +14,7 @@ import { useSettings } from "@/features/settings/store";
 import { pick, useLanguage } from "@/i18n";
 import { formatDate, formatMoney, formatUsd, toNumber } from "@/lib/format";
 import { useSession } from "@/lib/auth";
+import { checkPrintAgent } from "@/lib/print-agent";
 import { useStored } from "@/lib/store";
 import { refreshWorkspace } from "@/lib/sync";
 import { notify } from "@/lib/toast";
@@ -24,6 +25,7 @@ import {
   claimOrderSlip,
   confirmOrderPayment,
   fetchFeed,
+  releaseOrderSlip,
   getCurrentRegister,
   openRegister,
   readyOnlineOrder,
@@ -38,6 +40,8 @@ import { orderChannelLabel, orderStatusLabel } from "./labels";
 const SOUND_KEY = "choronai-online-orders-sound-v1";
 const BOARD_POLL_MS = 5000;
 const ALERT_REPEAT_MS = 6000;
+const AGENT_WARN_MS = 60000;
+const PRINT_RETRY_MS = 30000;
 const isActive = (order: OnlineOrder) =>
   order.status === "new" ||
   order.status === "preparing" ||
@@ -177,19 +181,30 @@ export function BranchBoard({
   const [loadError, setLoadError] = useState("");
   const [lastSync, setLastSync] = useState("");
   const [arrived, setArrived] = useState<OnlineOrder[]>([]);
-  const [slipQueue, setSlipQueue] = useState<OnlineOrder[]>([]);
+  const [slipQueue, setSlipQueue] = useState<
+    { order: OnlineOrder; auto: boolean }[]
+  >([]);
   const knownRef = useRef<Set<string> | null>(null);
   const slipInFlightRef = useRef<Set<string>>(new Set());
+  const failedUntilRef = useRef<Map<string, number>>(new Map());
+  const lastAgentWarnRef = useRef(0);
   const pollSeqRef = useRef(0);
 
   const enqueueSlip = useCallback(
-    (order: OnlineOrder) => {
+    (order: OnlineOrder, auto = false) => {
       setSlipQueue((old) =>
-        old.some((item) => item.id === order.id) ? old : [...old, order],
+        old.some((item) => item.order.id === order.id)
+          ? old
+          : [...old, { order, auto }],
       );
     },
     [setSlipQueue],
   );
+
+  const handleAutoPrintFailed = useCallback((order: OnlineOrder) => {
+    failedUntilRef.current.set(order.id, Date.now() + PRINT_RETRY_MS);
+    void releaseOrderSlip(order.id).catch(() => undefined);
+  }, []);
 
   const claimAndQueue = useCallback(
     async (order: OnlineOrder) => {
@@ -201,7 +216,7 @@ export function BranchBoard({
         setFeedOrders((prev) =>
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
-        if (result.claimed) enqueueSlip(updated);
+        if (result.claimed) enqueueSlip(updated, true);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401)
           setLoadError(error.message);
@@ -226,6 +241,9 @@ export function BranchBoard({
         setLoadedOnce(true);
         setLastSync(new Date().toISOString());
         const ids = new Set(orders.map((order) => order.id));
+        for (const id of Array.from(failedUntilRef.current.keys())) {
+          if (!ids.has(id)) failedUntilRef.current.delete(id);
+        }
         if (knownRef.current === null) {
           knownRef.current = new Set(ids);
         } else {
@@ -243,9 +261,28 @@ export function BranchBoard({
             if (soundEnabledRef.current) void playChime();
           }
         }
-        for (const order of orders) {
-          if (!order.slipPrintedAt && !slipInFlightRef.current.has(order.id))
-            void claimAndQueue(order);
+        const now = Date.now();
+        const pending = orders.filter(
+          (order) =>
+            !order.slipPrintedAt &&
+            !slipInFlightRef.current.has(order.id) &&
+            (failedUntilRef.current.get(order.id) ?? 0) <= now,
+        );
+        if (pending.length) {
+          const agent = await checkPrintAgent();
+          if (seq !== pollSeqRef.current) return;
+          if (agent) {
+            for (const order of pending) void claimAndQueue(order);
+          } else if (now - lastAgentWarnRef.current > AGENT_WARN_MS) {
+            lastAgentWarnRef.current = now;
+            notify(
+              l([
+                "Print Agent is not running; order slips are waiting.",
+                "Print Agent មិនទាន់ដំណើរការទេ — សន្លឹកកម្មង់កំពុងរង់ចាំ។",
+              ]),
+              "error",
+            );
+          }
         }
       } catch (error) {
         if (seq === pollSeqRef.current) setLoadError(errorMessage(error));
@@ -253,7 +290,7 @@ export function BranchBoard({
         if (seq === pollSeqRef.current) setLoading(false);
       }
     },
-    [activeWarehouseId, claimAndQueue, playChime],
+    [activeWarehouseId, claimAndQueue, l, playChime],
   );
 
   useEffect(() => {
@@ -264,6 +301,8 @@ export function BranchBoard({
     setLoadError("");
     setLastSync("");
     setSlipQueue([]);
+    failedUntilRef.current.clear();
+    lastAgentWarnRef.current = 0;
   }, [activeWarehouseId]);
 
   useEffect(() => {
@@ -944,9 +983,13 @@ export function BranchBoard({
 
       {slipQueue.length > 0 && (
         <OrderSlip
-          key={slipQueue[0].id}
-          order={slipQueue[0]}
+          key={slipQueue[0].order.id}
+          order={slipQueue[0].order}
           autoPrint
+          silentPrintOnly={slipQueue[0].auto}
+          onAgentPrintFailed={
+            slipQueue[0].auto ? handleAutoPrintFailed : undefined
+          }
           onClose={() => setSlipQueue((old) => old.slice(1))}
         />
       )}
