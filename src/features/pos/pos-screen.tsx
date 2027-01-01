@@ -57,7 +57,6 @@ import { printElementViaAgent } from "@/lib/print-agent";
 import { useHydrated, useStored } from "@/lib/store";
 import { POS_LAUNCHER, useStandalone } from "@/lib/standalone";
 import { useSyncStatus } from "@/lib/sync";
-import { useOnline } from "@/lib/use-online";
 import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
@@ -227,9 +226,8 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
     isCashier &&
     (Boolean(pin) || Boolean(pinHash) || Boolean(pos.hasPin));
   const router = useRouter();
-  const online = useOnline();
   const { status: syncStatus } = useSyncStatus();
-  const offline = !online || syncStatus === "offline";
+  const offline = syncStatus === "offline";
   const stayOffline = () =>
     notify(
       l([

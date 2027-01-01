@@ -1525,6 +1525,9 @@
 .sync-button.offline .sync-dot {
   background: #f0ad4e;
 }
+.sync-button.server .sync-dot {
+  background: #ff5b4f;
+}
 .sync-button.error .sync-dot {
   background: #ff5b4f;
 }
@@ -1548,6 +1551,9 @@
 }
 .sync-button.offline .sync-title svg {
   color: #c77c0e;
+}
+.sync-button.server .sync-title svg {
+  color: #d93025;
 }
 .sync-button.error .sync-title svg {
   color: #d93025;
@@ -1590,6 +1596,10 @@
 .sync-modal.offline .sync-modal-ico {
   background: #fff3e0;
   color: #c77c0e;
+}
+.sync-modal.server .sync-modal-ico {
+  background: #fdecea;
+  color: #d93025;
 }
 .sync-modal.error .sync-modal-ico {
   background: #fdecea;
@@ -1635,6 +1645,13 @@
 }
 .sync-badge.off i {
   background: #f0ad4e;
+}
+.sync-badge.warn {
+  color: #d93025;
+  background: #fdecea;
+}
+.sync-badge.warn i {
+  background: #ff5b4f;
 }
 .sync-modal-x {
   border: none;

@@ -10,7 +10,6 @@ import { login, useSession, type LoginResult } from "@/lib/auth";
 import { LOGO_KEY, NO_LOGO } from "@/features/settings/change-logo";
 import { useSyncStatus } from "@/lib/sync";
 import { useHydrated, useStored } from "@/lib/store";
-import { useOnline } from "@/lib/use-online";
 
 const DEFAULT_LOGO = "/brand/choronai-logo.png";
 
@@ -65,12 +64,8 @@ export function LoginScreen() {
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState<Exclude<LoginResult, "ok"> | null>(null);
   const [busy, setBusy] = useState(false);
-  const online = useOnline();
   const { status } = useSyncStatus();
-  const offline =
-    !online ||
-    status === "offline" ||
-    (typeof navigator !== "undefined" && navigator.onLine === false);
+  const offline = status === "offline";
   const [offlinePos, setOfflinePos] = useState(false);
   const siteName = String(system.siteName || "CHORONAI");
 

@@ -77,7 +77,11 @@ function diff(base: unknown, next: unknown): Ops {
  *  `patch` asks for only the rows it wrote, to merge by id. */
 function payload(commit: Commit) {
   if (!commit.ops)
-    return { id: commit.id, revision: commit.revision, changes: commit.changes };
+    return {
+      id: commit.id,
+      revision: commit.revision,
+      changes: commit.changes,
+    };
   return {
     id: commit.id,
     revision: commit.revision,
@@ -123,8 +127,18 @@ const CACHE_SAVE_INTERVAL = 15_000;
 // Reconnect refreshes from many branches are spread over this window instead
 // of hitting the server in the same second.
 const RECONNECT_SPREAD = 15_000;
-const RECONNECTING =
-  "Reconnecting to the server. No need to refresh the page.";
+const RECONNECTING = "Reconnecting to the server. No need to refresh the page.";
+const HEALTH_TIMEOUT = 6_000;
+const WORKSPACE_TIMEOUT = 30_000;
+// Two consecutive failed checks (a request plus a health probe) are required
+// before the UI shows Offline; a false positive from the OS stays Online.
+const OFFLINE_AFTER = 2;
+const RETRY_BASE = 5_000;
+const RETRY_MAX = 60_000;
+let failures = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryDelay = RETRY_BASE;
+let healthTimer: ReturnType<typeof setTimeout> | undefined;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let tabChannelBound = false;
 let state = { status: "idle", pending: 0, error: "" };
@@ -137,6 +151,7 @@ const emit = (status: string, error = "") => {
   };
   listeners.forEach((listener) => listener());
 };
+export const getSyncStatus = () => ({ ...state });
 export const useSyncStatus = () =>
   useSyncExternalStore(
     (listener) => {
@@ -149,10 +164,156 @@ export const useSyncStatus = () =>
     () => state,
   );
 function isOfflineNow() {
-  return (
-    (typeof navigator !== "undefined" && navigator.onLine === false) ||
-    state.status === "offline"
-  );
+  return state.status === "offline" || state.status === "server-error";
+}
+async function timedFetch(
+  input: string,
+  init: RequestInit = {},
+  timeout = WORKSPACE_TIMEOUT,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("Request timed out"));
+    }, timeout);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([
+      fetch(input, { ...init, signal: controller.signal }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+type HealthResult = "ok" | "error" | "unreachable";
+/** Asks the lightweight server route; a network throw means no connection. */
+async function probeHealth(): Promise<HealthResult> {
+  try {
+    const response = await timedFetch(
+      "/api/health",
+      { cache: "no-store" },
+      HEALTH_TIMEOUT,
+    );
+    if (!response.ok) return "error";
+    const body = (await response.json().catch(() => null)) as {
+      ok?: unknown;
+    } | null;
+    return body?.ok === true ? "ok" : "error";
+  } catch {
+    return "unreachable";
+  }
+}
+function logSyncFailure(where: string, detail: unknown) {
+  console.warn(`[sync] ${where}`, detail);
+}
+function markReachable() {
+  failures = 0;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+  retryDelay = RETRY_BASE;
+}
+function scheduleQueuedRetry() {
+  if (!connected || retryTimer) return;
+  if (state.status === "conflict" || state.status === "error") return;
+  if (!queue.length && !Object.keys(draft).length) return;
+  const delay = retryDelay;
+  retryDelay = Math.min(RETRY_MAX, retryDelay * 2);
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    if (!connected) return;
+    if (queue.length || Object.keys(draft).length) void flush();
+  }, delay);
+  retryTimer.unref?.();
+}
+/**
+ * A request failed without an HTTP answer (network error or timeout). Probe
+ * health before calling it Offline: one failed request is not enough.
+ */
+async function failTransport(
+  offlineMessage: string,
+  serverMessage: string,
+): Promise<"offline" | "server-error"> {
+  failures++;
+  const health = await probeHealth();
+  if (health !== "unreachable") {
+    failures = 0;
+    emit("server-error", serverMessage);
+    return "server-error";
+  }
+  failures++;
+  if (failures >= OFFLINE_AFTER) {
+    emit("offline", offlineMessage);
+    return "offline";
+  }
+  emit("server-error", serverMessage);
+  return "server-error";
+}
+/**
+ * Browser online/offline hints and recovery checks. Offline is only shown
+ * after consecutive unreachable health probes; the first healthy answer
+ * reconnects and clears the notice automatically.
+ */
+export async function checkConnection() {
+  if (!connected) return;
+  const health = await probeHealth();
+  if (health === "error") {
+    failures = 0;
+    emit(
+      "server-error",
+      "The server returned an error. Changes are kept and retried automatically.",
+    );
+    scheduleQueuedRetry();
+    return;
+  }
+  if (health === "unreachable") {
+    failures++;
+    if (failures >= OFFLINE_AFTER) {
+      emit(
+        "offline",
+        "No internet. Changes are saved on this device and will retry when online.",
+      );
+      return;
+    }
+    if (!healthTimer) {
+      healthTimer = setTimeout(() => {
+        healthTimer = undefined;
+        void checkConnection();
+      }, 1500);
+      healthTimer.unref?.();
+    }
+    return;
+  }
+  markReachable();
+  if (healthTimer) {
+    clearTimeout(healthTimer);
+    healthTimer = undefined;
+  }
+  if (state.status === "conflict" || state.status === "error") return;
+  if (queue.length || Object.keys(draft).length) {
+    void flush();
+    return;
+  }
+  if (busy) return;
+  if (
+    state.status === "offline" ||
+    state.status === "server-error" ||
+    state.status === "reconnecting"
+  ) {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+    emit("reconnecting", RECONNECTING);
+    void refreshWorkspace();
+  } else if (state.status === "synced") {
+    pollWorkspace(false);
+  }
 }
 function markOfflineQueue() {
   let changed = false;
@@ -312,6 +473,7 @@ type RemoteAnswer = Answer & {
   scope?: string;
   unchanged?: boolean;
   reset?: boolean;
+  more?: boolean;
 };
 function applyAnswer(answer: Answer) {
   if (answer.patch || answer.delta)
@@ -325,37 +487,80 @@ function applyAnswer(answer: Answer) {
 }
 /** Loads every change after the revision the cache actually holds. */
 async function catchUp(): Promise<boolean> {
-  const since = appliedRevision;
-  const query = usesLaravel()
-    ? `?since=${since}`
-    : `?revision=${since}`;
-  let response: Response;
-  try {
-    response = await fetch(`/api/workspace${query}`, { cache: "no-store" });
-  } catch {
-    return false;
+  // The server answers a long gap in bounded batches (`more: true`); keep
+  // fetching from the revision each batch reached before reporting success.
+  for (let batch = 0; batch < 1000; batch++) {
+    const since = appliedRevision;
+    const query = usesLaravel() ? `?since=${since}` : `?revision=${since}`;
+    let response: Response;
+    try {
+      response = await timedFetch(`/api/workspace${query}`, {
+        cache: "no-store",
+      });
+    } catch (error) {
+      logSyncFailure("catch-up request failed", error);
+      await failTransport(
+        "No internet. Changes are saved on this device and will retry automatically.",
+        "The connection was interrupted. Loading the other changes will retry automatically.",
+      );
+      return false;
+    }
+    if (response.status === 401) {
+      emit("error", "Server session expired. Sign in again.");
+      return false;
+    }
+    if (!response.ok) {
+      failures = 0;
+      logSyncFailure(`catch-up returned ${response.status}`, response.status);
+      emit(
+        "server-error",
+        response.status === 429
+          ? "The server is busy (429). Loading the other changes will retry automatically."
+          : `The server returned an error (${response.status}). Loading the other changes will retry automatically.`,
+      );
+      return false;
+    }
+    markReachable();
+    let remote: RemoteAnswer;
+    try {
+      remote = (await response.json()) as RemoteAnswer;
+    } catch {
+      failures = 0;
+      emit(
+        "server-error",
+        "The server sent an invalid response. Loading the other changes will retry automatically.",
+      );
+      return false;
+    }
+    if (typeof remote.revision !== "number") {
+      failures = 0;
+      emit(
+        "server-error",
+        "The server sent an invalid response. Loading the other changes will retry automatically.",
+      );
+      return false;
+    }
+    // New local work arrived while waiting: leave the gap for the next catchUp
+    // instead of overwriting that pending work with the server rows.
+    if (queue.length || Object.keys(draft).length) return true;
+    if (!remote.unchanged) applyAnswer(remote);
+    revision = remote.revision;
+    appliedRevision = remote.revision;
+    if (typeof remote.scope === "string" && remote.scope)
+      workspaceScope = remote.scope;
+    persist();
+    postTabMessage({
+      type: "workspace-answer",
+      user: username,
+      since,
+      remote,
+    });
+    if (!remote.more) {
+      scheduleCacheSave();
+      return true;
+    }
   }
-  if (response.status === 401) {
-    emit("error", "Server session expired. Sign in again.");
-    return false;
-  }
-  if (!response.ok) return false;
-  const remote = await response.json().catch(() => ({}));
-  if (typeof remote.revision !== "number") return false;
-  // New local work arrived while waiting: leave the gap for the next catchUp
-  // instead of overwriting that pending work with the server rows.
-  if (queue.length || Object.keys(draft).length) return true;
-  if (!remote.unchanged) applyAnswer(remote);
-  revision = remote.revision;
-  appliedRevision = remote.revision;
-  persist();
   scheduleCacheSave();
-  postTabMessage({
-    type: "workspace-answer",
-    user: username,
-    since,
-    remote,
-  });
   return true;
 }
 export async function flush() {
@@ -380,7 +585,7 @@ export async function flush() {
       // the touched collections back. Fall back to the full `changes` when
       // there is no ops (first import, or an outbox from before this).
       const body = usesLaravel() ? payload(commit) : commit;
-      const response = await fetch("/api/workspace", {
+      const response = await timedFetch("/api/workspace", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -389,15 +594,28 @@ export async function flush() {
         body: JSON.stringify(body),
       });
       const result = await response.json().catch(() => ({}));
-      // Server down or restarting (5xx): keep the work and retry later,
-      // like being offline. Selling goes on.
-      if (response.status >= 500) {
+      // Server down, busy or restarting: keep the work and retry later with
+      // backoff. This is a server/API error, not a missing internet link.
+      const retryable =
+        response.status === 408 ||
+        response.status === 425 ||
+        response.status === 429 ||
+        response.status >= 500;
+      if (retryable) {
         stopped = true;
         markOfflineQueue();
-        emit(
-          "offline",
-          "The server is not answering. Changes are kept and sent automatically.",
+        failures = 0;
+        logSyncFailure(
+          `POST /api/workspace returned ${response.status}`,
+          result.error || response.status,
         );
+        emit(
+          "server-error",
+          response.status === 429
+            ? "The server is busy. Changes are kept and retried automatically."
+            : `The server returned an error (${response.status}). Changes are kept and retried automatically.`,
+        );
+        scheduleQueuedRetry();
         return;
       }
       // Another device committed first: replay this device's changes on
@@ -421,12 +639,17 @@ export async function flush() {
       }
       if (!response.ok) {
         stopped = true;
+        logSyncFailure(
+          `POST /api/workspace refused (${response.status})`,
+          result.error || "Sync failed",
+        );
         emit(
           response.status === 409 ? "conflict" : "error",
           result.error || "Sync failed",
         );
         return;
       }
+      markReachable();
       revision = result.revision;
       queue.shift();
       persist();
@@ -455,7 +678,7 @@ export async function flush() {
     ) {
       if (!(await catchUp())) {
         stopped = true;
-        if (state.status !== "error")
+        if (!["error", "offline", "server-error"].includes(state.status))
           emit(
             "offline",
             "Changes were saved; loading the other changes will retry.",
@@ -471,13 +694,15 @@ export async function flush() {
     )
       await idbRemove(recoveredOutbox.key);
     recoveredOutbox = undefined;
-  } catch {
+  } catch (error) {
     stopped = true;
     markOfflineQueue();
-    emit(
-      "offline",
-      "Changes are saved on this device and will retry when online.",
+    logSyncFailure("POST /api/workspace failed", error);
+    await failTransport(
+      "No internet. Changes are saved on this device and will retry automatically.",
+      "The connection was interrupted. Changes are saved on this device and will retry automatically.",
     );
+    scheduleQueuedRetry();
   } finally {
     busy = false;
     // A change sealed while catchUp was waiting called flush() too early and
@@ -595,8 +820,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     draftBase = parsed.draftBase ?? {};
     seal();
   }
-  const hasPending = () =>
-    queue.length > 0 || Object.keys(draft).length > 0;
+  const hasPending = () => queue.length > 0 || Object.keys(draft).length > 0;
   // Restore the last synced snapshot even with pending work, then replay the
   // pending changes on top: a reload keeps the history, stock and names the
   // cashier was working with instead of falling back to empty collections.
@@ -628,7 +852,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     // With a saved snapshot, only rows changed after its revision travel.
     // Without one, "no-cache" still lets the browser reuse a private snapshot
     // when the server's revision/scope ETag matches (304).
-    response = await fetch(
+    response = await timedFetch(
       cached
         ? `/api/workspace?since=${cached.revision}`
         : "/api/workspace?stale=1",
@@ -637,10 +861,17 @@ export async function connectWorkspace(user: string, owner: boolean) {
   } catch (error) {
     // A previously authenticated device may keep working offline. The server
     // validates its queued work after reconnection; this does not log in new users.
-    if (!saved && !cached) throw error;
+    if (!saved && !cached) {
+      failures = 0;
+      throw error;
+    }
     connected = true;
     if (cached || hasPending()) persist();
-    emit("offline", "Working from this device's saved data.");
+    logSyncFailure("initial workspace request failed", error);
+    await failTransport(
+      "Working from this device's saved data.",
+      "The server is having a problem. Working from this device's saved data.",
+    );
     return;
   }
   // Only "not signed in" ends the session. A server error or a restart keeps
@@ -650,12 +881,18 @@ export async function connectWorkspace(user: string, owner: boolean) {
   if (!response.ok) {
     connected = true;
     if (cached || hasPending()) persist();
+    failures = 0;
+    logSyncFailure(
+      `initial workspace returned ${response.status}`,
+      response.status,
+    );
     emit(
-      "offline",
-      "The server is not answering. Working from this device's saved data.",
+      "server-error",
+      `The server returned an error (${response.status}). Working from this device's saved data.`,
     );
     return;
   }
+  markReachable();
   let remote = await readWorkspaceJson(response);
   const currentHeader = Number(
     response.headers?.get?.("x-workspace-current") ?? 0,
@@ -676,7 +913,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     }
     // Keep a separate backup of the browser data before the first migration.
     await idbSet("choronai-migration-backup", JSON.stringify(local));
-    const imported = await fetch("/api/workspace", {
+    const imported = await timedFetch("/api/workspace", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -689,9 +926,50 @@ export async function connectWorkspace(user: string, owner: boolean) {
     if (!imported.ok)
       throw new Error((await imported.json()).error || "Import failed");
     remote = await (
-      await fetch("/api/workspace", { cache: "no-store" })
+      await timedFetch("/api/workspace", { cache: "no-store" })
     ).json();
   }
+  let continueFailed = false;
+  const continueSince = async (since: number): Promise<RemoteAnswer | null> => {
+    let response: Response;
+    try {
+      response = await timedFetch(`/api/workspace?since=${since}`, {
+        cache: "no-store",
+      });
+    } catch (error) {
+      logSyncFailure(`catch-up since ${since} failed`, error);
+      await failTransport(
+        "Working from this device's saved data.",
+        "The connection was interrupted. Working from this device's saved data.",
+      );
+      return null;
+    }
+    if (response.status === 401 || response.status === 403)
+      throw new Error("Sign in to the server to load the workspace.");
+    if (!response.ok) {
+      failures = 0;
+      logSyncFailure(`catch-up since ${since} returned`, response.status);
+      emit(
+        "server-error",
+        `The server returned an error (${response.status}). Working from this device's saved data.`,
+      );
+      return null;
+    }
+    markReachable();
+    let answer: RemoteAnswer | null = null;
+    try {
+      answer = await readWorkspaceJson(response);
+    } catch {
+      answer = null;
+    }
+    if (answer && typeof answer.revision === "number") return answer;
+    failures = 0;
+    emit(
+      "server-error",
+      "The server sent an invalid response. Working from this device's saved data.",
+    );
+    return null;
+  };
   connected = true;
   if (hasPending()) {
     if (typeof remote.revision === "number") {
@@ -699,12 +977,30 @@ export async function connectWorkspace(user: string, owner: boolean) {
         if (!remote.unchanged) applyAnswer(remote);
         if (typeof remote.scope === "string" && remote.scope)
           workspaceScope = remote.scope;
+        let answer = remote;
+        for (
+          let batch = 0;
+          answer.more && typeof answer.revision === "number" && batch < 1000;
+          batch++
+        ) {
+          const next = await continueSince(answer.revision);
+          if (!next) {
+            continueFailed = true;
+            break;
+          }
+          if (!next.unchanged) applyAnswer(next);
+          if (typeof next.scope === "string" && next.scope)
+            workspaceScope = next.scope;
+          answer = next;
+        }
+        revision = answer.revision ?? remote.revision;
+        appliedRevision = revision;
       } else {
         if (typeof remote.scope === "string") workspaceScope = remote.scope;
         applyRemote(remote.data ?? {});
+        revision = remote.revision;
+        appliedRevision = remote.revision;
       }
-      revision = remote.revision;
-      appliedRevision = remote.revision;
     }
     replayPending();
     persist();
@@ -719,6 +1015,26 @@ export async function connectWorkspace(user: string, owner: boolean) {
       appliedRevision = remote.revision;
       if (typeof remote.scope === "string" && remote.scope)
         workspaceScope = remote.scope;
+      let answer = remote;
+      for (
+        let batch = 0;
+        answer.more && typeof answer.revision === "number" && batch < 1000;
+        batch++
+      ) {
+        const next = await continueSince(answer.revision);
+        if (!next) {
+          continueFailed = true;
+          break;
+        }
+        if (!next.unchanged) applyAnswer(next);
+        if (typeof next.revision === "number") {
+          revision = next.revision;
+          appliedRevision = next.revision;
+        }
+        if (typeof next.scope === "string" && next.scope)
+          workspaceScope = next.scope;
+        answer = next;
+      }
     }
   } else {
     if (typeof remote.scope === "string") workspaceScope = remote.scope;
@@ -732,7 +1048,16 @@ export async function connectWorkspace(user: string, owner: boolean) {
       typeof remote.revision === "number" ? remote.revision : 0,
       Number.isFinite(currentHeader) ? currentHeader : 0,
     );
-    if (current > appliedRevision) await catchUp();
+    if (current > appliedRevision) {
+      if (!(await catchUp())) {
+        persist();
+        return;
+      }
+    }
+  }
+  if (continueFailed) {
+    persist();
+    return;
   }
   persist();
   emit("synced");
@@ -765,7 +1090,7 @@ async function rebase(): Promise<boolean> {
   if (!queue.every((commit) => commit.ops)) return false;
   let remote: { revision: number };
   try {
-    const response = await fetch("/api/workspace?meta=1", {
+    const response = await timedFetch("/api/workspace?meta=1", {
       cache: "no-store",
     });
     if (!response.ok) return false;
@@ -792,34 +1117,55 @@ export async function refreshWorkspace() {
   }
   try {
     // Ask only for what was saved after this tab's revision: the Laravel
-    // change log answers with those rows, not every collection. The local
-    // file backend has no log, so it keeps its revision poll.
-    const since = appliedRevision;
-    const query = usesLaravel()
-      ? `?since=${since}`
-      : `?revision=${since}`;
-    const response = await fetch(`/api/workspace${query}`, {
-      cache: "no-store",
-    });
-    if (response.status === 401) {
-      emit("error", "Server session expired. Sign in again.");
-      return;
-    }
-    if (!response.ok) {
-      if (response.status >= 500)
-        emit(
-          "offline",
-          "The server is not answering. Working from this device's saved data.",
-        );
-      return;
-    }
-    const remote = (await response.json()) as RemoteAnswer;
-    let changed = false;
-    if (typeof remote.revision === "number") {
-      if (!remote.unchanged) {
-        applyAnswer(remote);
-        changed = true;
+    // change log answers with those rows, not every collection. A long gap
+    // arrives in batches (`more`), so keep going from the revision each batch
+    // reached. The local file backend has no log and keeps its revision poll.
+    for (let batch = 0; batch < 1000; batch++) {
+      const since = appliedRevision;
+      const query = usesLaravel() ? `?since=${since}` : `?revision=${since}`;
+      const response = await timedFetch(`/api/workspace${query}`, {
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        emit("error", "Server session expired. Sign in again.");
+        return;
       }
+      if (!response.ok) {
+        failures = 0;
+        logSyncFailure(
+          `GET /api/workspace returned ${response.status}`,
+          response.status,
+        );
+        emit(
+          "server-error",
+          response.status === 429
+            ? "The server is busy (429). Retrying automatically."
+            : `The server returned an error (${response.status}). Retrying automatically.`,
+        );
+        return;
+      }
+      markReachable();
+      let remote: RemoteAnswer;
+      try {
+        remote = (await response.json()) as RemoteAnswer;
+      } catch {
+        failures = 0;
+        emit(
+          "server-error",
+          "The server sent an invalid response. Retrying automatically.",
+        );
+        return;
+      }
+      if (typeof remote.revision !== "number") {
+        failures = 0;
+        emit(
+          "server-error",
+          "The server sent an invalid response. Retrying automatically.",
+        );
+        return;
+      }
+      const changed = !remote.unchanged;
+      if (changed) applyAnswer(remote);
       revision = remote.revision;
       appliedRevision = remote.revision;
       if (typeof remote.scope === "string" && remote.scope)
@@ -832,16 +1178,19 @@ export async function refreshWorkspace() {
         since,
         remote,
       });
+      if (!remote.more) break;
+      if (busy || queue.length || Object.keys(draft).length) break;
     }
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = undefined;
     }
     emit("synced");
-  } catch {
-    emit(
-      "offline",
-      "No internet. Changes are saved on this device and will retry when online.",
+  } catch (error) {
+    logSyncFailure("GET /api/workspace failed", error);
+    await failTransport(
+      "No internet. Changes are saved on this device and will retry automatically.",
+      "The connection was interrupted. Retrying automatically.",
     );
   }
 }
@@ -850,11 +1199,14 @@ export async function refreshWorkspace() {
 function scheduleSharedCatchUp() {
   if (typeof document !== "undefined" && document.hidden) return;
   if (reconnectTimer) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = undefined;
-    if (connected && !busy && !queue.length && !Object.keys(draft).length)
-      void refreshWorkspace();
-  }, 400 + Math.floor(Math.random() * 900));
+  reconnectTimer = setTimeout(
+    () => {
+      reconnectTimer = undefined;
+      if (connected && !busy && !queue.length && !Object.keys(draft).length)
+        void refreshWorkspace();
+    },
+    400 + Math.floor(Math.random() * 900),
+  );
 }
 
 /**
@@ -893,6 +1245,7 @@ function receiveSharedAnswer(
     clearTimeout(reconnectTimer);
     reconnectTimer = undefined;
   }
+  markReachable();
   emit("synced");
 }
 
@@ -938,14 +1291,38 @@ export function disconnectWorkspace() {
   cacheTimer = undefined;
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = undefined;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = undefined;
+  if (healthTimer) clearTimeout(healthTimer);
+  healthTimer = undefined;
+  failures = 0;
+  retryDelay = RETRY_BASE;
   releaseTabLeader();
   emit("idle");
 }
 export async function resolveFromServer() {
   if (busy) return;
   seal();
-  const response = await fetch("/api/workspace", { cache: "no-store" });
-  if (!response.ok) throw new Error("Could not load server data.");
+  let response: Response;
+  try {
+    response = await timedFetch("/api/workspace", { cache: "no-store" });
+  } catch (error) {
+    logSyncFailure("resolve from server failed", error);
+    await failTransport(
+      "No internet. Retry when the connection returns.",
+      "The connection was interrupted. Retry in a moment.",
+    );
+    throw new Error("Could not load server data.");
+  }
+  if (!response.ok) {
+    failures = 0;
+    emit(
+      "server-error",
+      `The server returned an error (${response.status}). Retry in a moment.`,
+    );
+    throw new Error("Could not load server data.");
+  }
+  markReachable();
   const remote = await response.json();
   await idbSet(`choronai-conflict-backup-${Date.now()}`, JSON.stringify(queue));
   queue = [];
@@ -961,11 +1338,7 @@ export async function resolveFromServer() {
  * this browser, then continues with the remaining queued work.
  */
 export async function skipFailedCommit() {
-  if (
-    busy ||
-    !["conflict", "error"].includes(state.status) ||
-    !queue.length
-  )
+  if (busy || !["conflict", "error"].includes(state.status) || !queue.length)
     return false;
   const [failed, ...rest] = queue;
   try {
