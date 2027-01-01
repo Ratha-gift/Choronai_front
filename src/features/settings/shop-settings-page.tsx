@@ -56,6 +56,12 @@ const PAGES: { id: string; icon: IconName; label: Label; hint: Label }[] = [
     hint: ["Receipt printers", "ម៉ាស៊ីនបោះពុម្ពវិក្កយបត្រ"],
   },
   {
+    id: "settings/print-agent",
+    icon: "print",
+    label: ["Print Agent", "ម៉ាស៊ីនបោះពុម្ព Auto"],
+    hint: ["Thermal printer on this PC", "ម៉ាស៊ីនបោះពុម្ពក្តៅលើកុំព្យូទ័រនេះ"],
+  },
+  {
     id: "settings/currencies",
     icon: "dollar",
     label: ["Currencies", "រូបិយប័ណ្ណ"],

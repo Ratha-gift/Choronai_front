@@ -1240,7 +1240,7 @@
     max-width: none;
     margin: 0;
     padding: 4mm;
-    font-family: "Noto Sans Khmer", "Khmer OS", Inter, system-ui, sans-serif;
+    font-family: "Noto Sans Khmer", Inter, system-ui, sans-serif;
     font-size: 13px;
     color: #000;
     background: #fff;
@@ -1279,8 +1279,13 @@
   }
   /* The payment labels and their riel lines are grey 11px on screen, and
      their own rules are more specific than the black rule above: on thermal
-     they print as sparse dots. Same black 13px as the amounts around them. */
-  .receipt .receipt-payment span,
+     they print as sparse dots. Same black 13px as the amounts around them;
+     the labels are bold so the thin 500-weight strokes stay solid. */
+  .receipt .receipt-payment span {
+    color: #000;
+    font-size: 13px;
+    font-weight: 700;
+  }
   .receipt .receipt-payment small {
     color: #000;
     font-size: 13px;
@@ -1814,11 +1819,13 @@
   border-radius: 0 6px 6px 0;
 }
 
-/* Printing: the page matches the printer's 80 mm x 297 mm paper exactly, so
-   Chrome prints at 1:1 instead of shrinking 80 mm content onto A4 (the main
-   cause of blurry receipts). No margin, so no address or date is added. */
+/* Printing: use the printer's own roll media at 1:1 with zero page margin.
+   Chrome's print pipeline ignores a CSS @page size when picking thermal paper
+   (a custom height centers/letterboxes the slip on the default 80x297 media
+   and brings back the browser header/footer), so leave the size to the
+   printer and rely on width:100% + max-width:80mm to fit the 72 mm printable
+   width. No margin, so no address or date is added. */
 @page receipt {
-  size: 80mm 297mm;
   margin: 0;
 }
 @media print {

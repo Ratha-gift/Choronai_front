@@ -10,7 +10,9 @@ const CSP = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: blob: https://*.r2.dev",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self'",
+  // 'self' plus the loopback Print Agent port: without it the slip's POST to
+  // 127.0.0.1:9123 is refused and printing falls back to the browser dialog.
+  "connect-src 'self' http://127.0.0.1:9123 http://localhost:9123",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

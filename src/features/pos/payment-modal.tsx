@@ -62,6 +62,9 @@ export function PaymentModal({
   rate,
   defaultBranch,
   onSubmit,
+  allowCredit = true,
+  title,
+  submitLabel,
 }: {
   open: boolean;
   onClose: () => void;
@@ -71,6 +74,10 @@ export function PaymentModal({
   rate: number;
   defaultBranch: string;
   onSubmit: (payment: Payment) => void;
+  /** False hides "Not yet paid" (online orders must be paid when confirmed). */
+  allowCredit?: boolean;
+  title?: string;
+  submitLabel?: string;
 }) {
   const { l, t } = useLanguage();
   const [date, setDate] = useState(localDateTime);
@@ -81,7 +88,7 @@ export function PaymentModal({
   const [saleNote, setSaleNote] = useState("");
   const [staffNote, setStaffNote] = useState("");
   const [taps, setTaps] = useState<Record<number, number>>({});
-  const notPaid = rows[0].method === NOT_PAID;
+  const notPaid = allowCredit && rows[0].method === NOT_PAID;
   // Only cash handed over in riel goes up to the 100 ៛ note; dollars, QR and
   // the other methods are charged the exact payable.
   const round =
@@ -119,16 +126,17 @@ export function PaymentModal({
     </>
   );
   const methodOptions = (index: number) =>
-    [...METHODS, ...(index === 0 && rows.length === 1 ? [NOT_PAID] : [])].map(
-      (method) => ({ value: method, label: method }),
-    );
+    [
+      ...METHODS,
+      ...(allowCredit && index === 0 && rows.length === 1 ? [NOT_PAID] : []),
+    ].map((method) => ({ value: method, label: method }));
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       size="xl"
-      title={l(["Finalize Sale", "បញ្ចប់ការលក់"])}
+      title={title ?? l(["Finalize Sale", "បញ្ចប់ការលក់"])}
       onSubmit={() => {
         if (!canSubmit) return;
         const parts =
@@ -161,7 +169,7 @@ export function PaymentModal({
           className="btn btn-primary btn-block btn-lg"
           disabled={!canSubmit}
         >
-          {t.submit}
+          {submitLabel ?? t.submit}
         </button>
       }
     >

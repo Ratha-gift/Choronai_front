@@ -1,0 +1,845 @@
+/* ---------- Online Orders ---------- */
+.btn-success {
+  background: #5cb85c;
+  border-color: #4cae4c;
+  color: #fff;
+}
+.btn-success:hover:not(:disabled) {
+  background: #449d44;
+}
+
+.order-tabs {
+  margin-bottom: 12px;
+}
+.order-tab-panel {
+  margin-top: 2px;
+}
+
+/* Entry form */
+.order-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1080px;
+}
+.order-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+}
+.order-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eee;
+  color: #444;
+  font-size: 14px;
+  font-weight: 600;
+}
+.order-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.order-product-search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.order-product-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 6px 0 10px;
+  border: 1px solid #ccc;
+  border-radius: 2px;
+  background: #fff;
+  color: var(--muted);
+}
+.order-product-search-box:focus-within {
+  border-color: #66afe9;
+  box-shadow: 0 0 6px #66afe999;
+}
+.order-product-search-box > svg {
+  flex-shrink: 0;
+}
+.order-product-search-box .form-control {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.order-product-search-box .form-control:focus {
+  outline: 0;
+  box-shadow: none;
+}
+.order-product-search-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.order-product-search-clear:hover {
+  background: #eef1f4;
+  color: #333;
+}
+.order-product-search-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+.order-product-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 6px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.order-product-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+.order-product-option:hover {
+  border-color: var(--primary);
+  background: #f3f8fd;
+}
+.order-product-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.order-product-main b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.order-product-main small,
+.order-product-side small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.order-product-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+  color: var(--primary);
+}
+.order-lines {
+  margin-bottom: 4px;
+}
+.order-line-code {
+  color: var(--muted);
+  font-size: 11px;
+}
+.order-line-options {
+  min-width: 150px;
+}
+.order-line-options .form-control {
+  width: 100%;
+  min-width: 120px;
+  height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.order-qty-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.order-qty-input input {
+  width: 82px;
+  height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+  text-align: right;
+}
+.order-qty-input small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.order-adjustments {
+  margin-top: 12px;
+}
+.order-totals {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(340px, 100%);
+  margin: 12px 0 0 auto;
+  font-size: 13px;
+}
+.order-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.order-totals > div > span {
+  color: #555;
+}
+.order-totals .order-grand {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 2px solid #444;
+  font-size: 16px;
+  font-weight: 700;
+}
+.order-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid #f1b0ae;
+  border-radius: 3px;
+  background: #fdecea;
+  color: #a12622;
+  font-weight: 500;
+}
+.order-submit-row {
+  margin-top: 12px;
+}
+.order-created p:not(.help-note) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 7px 0;
+  border-bottom: 1px solid #eee;
+}
+.order-created p > span {
+  color: var(--muted);
+}
+.order-created p > b {
+  text-align: right;
+}
+.order-warning-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #f0c36d;
+  border-radius: 3px;
+  background: #fff8e6;
+  color: #7a5600;
+  font-size: 12px;
+}
+.order-warning-box b {
+  display: block;
+  margin-bottom: 2px;
+}
+.order-warning-box p {
+  margin: 2px 0 0;
+}
+
+/* Branch waiting screen */
+.order-board-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+}
+.order-board-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 230px;
+}
+.order-branch-fixed {
+  display: inline-block;
+  padding: 6px 0;
+  font-weight: 600;
+}
+.order-board-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.order-sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.order-sync-status {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.order-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 38px 16px;
+  border: 1px dashed #c9ced4;
+  border-radius: 3px;
+  background: #fff;
+  color: var(--muted);
+  text-align: center;
+}
+.order-empty h3 {
+  margin: 8px 0 2px;
+  color: #444;
+  font-size: 16px;
+}
+.order-empty p {
+  margin: 0 0 6px;
+  max-width: 520px;
+}
+.order-arrival-banner {
+  position: sticky;
+  top: 8px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 2px solid #c9302c;
+  border-radius: 4px;
+  background: #e74c3c;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(201, 48, 44, 0.35);
+  animation: order-arrive-pulse 0.7s ease-in-out infinite;
+}
+.order-arrival-banner b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 17px;
+}
+.order-arrival-banner p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.order-arrival-banner .btn {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.order-screen-alert {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  border: 6px solid #e74c3c;
+  pointer-events: none;
+  animation: order-screen-flash 0.7s ease-in-out infinite;
+}
+.order-error-banner {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid #f1b0ae;
+  border-radius: 3px;
+  background: #fdecea;
+  color: #a12622;
+  font-size: 12px;
+}
+@keyframes order-arrive-pulse {
+  50% {
+    background: #f39c12;
+    border-color: #b9770e;
+    box-shadow: 0 4px 22px rgba(243, 156, 18, 0.6);
+  }
+}
+@keyframes order-screen-flash {
+  50% {
+    border-color: #f39c12;
+    box-shadow: inset 0 0 28px rgba(231, 76, 60, 0.55);
+  }
+}
+.order-tickets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(390px, 1fr));
+  gap: 12px;
+}
+.order-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-left: 4px solid #bbb;
+  border-radius: 3px;
+  background: #fff;
+}
+.order-ticket.status-new {
+  border-left-color: #e09b25;
+}
+.order-ticket.status-preparing {
+  border-left-color: var(--primary);
+}
+.order-ticket.status-ready {
+  border-left-color: var(--teal);
+}
+.order-ticket.status-cancelled {
+  opacity: 0.72;
+  border-left-color: #aaa;
+}
+.order-ticket.arrived {
+  border-color: #e74c3c;
+  box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.35);
+  animation: order-ticket-flash 0.9s ease-in-out infinite;
+}
+@keyframes order-ticket-flash {
+  50% {
+    background: #fff0e6;
+    box-shadow: 0 0 0 3px rgba(243, 156, 18, 0.55);
+  }
+}
+.order-ticket-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.order-ticket-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.order-ref {
+  font-size: 15px;
+}
+.order-ticket-time {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.order-ticket-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  color: #555;
+  font-size: 12px;
+}
+.order-ticket-meta b {
+  color: #333;
+}
+.order-ticket-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.order-ticket-table th,
+.order-ticket-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid #eee;
+  text-align: right;
+}
+.order-ticket-table th {
+  background: #f6f7f8;
+  color: #555;
+  font-weight: 600;
+}
+.order-ticket-table th:first-child,
+.order-ticket-table td:first-child {
+  text-align: left;
+}
+.order-ticket-item-note {
+  display: block;
+  margin-top: 2px;
+  color: #666;
+  font-size: 11px;
+}
+.order-ticket-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 3px 12px;
+  font-size: 12px;
+  color: #555;
+}
+.order-ticket-grand {
+  color: #222;
+  font-size: 14px;
+}
+.order-ticket-grand small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.order-ticket-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed #e3e3e3;
+}
+.order-cancel-btn {
+  margin-left: auto;
+}
+.order-ticket-actions .help-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* Status pills */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status-pill.status-new {
+  background: #fff3cd;
+  border-color: #f0c36d;
+  color: #8a5a00;
+}
+.status-pill.status-preparing {
+  background: #eaf3fb;
+  border-color: #9cc3e5;
+  color: #2e6da4;
+}
+.status-pill.status-ready {
+  background: #e6f6f4;
+  border-color: #8fd0c7;
+  color: #117a65;
+}
+.status-pill.status-completed {
+  background: #e9f7ef;
+  border-color: #8fd3aa;
+  color: #1d7a46;
+}
+.status-pill.status-cancelled {
+  background: #f2f2f2;
+  border-color: #ccc;
+  color: #666;
+}
+
+/* History */
+.order-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.order-history-search {
+  flex: 1 1 300px;
+}
+.order-history-search .form-control {
+  flex: 1 1 auto;
+  min-width: 180px;
+}
+.order-history-table.is-loading {
+  opacity: 0.6;
+}
+.order-history-table .actions-col {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* Auto-printed slips sit off-screen; only the printer sees them. The holder is
+   laid out at the width the print agent snapshots at (its 576-dot head is
+   72 mm), so the paper length the slip prints in its own footer is the length
+   the roll actually gets. */
+.order-slip-auto {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 72mm;
+  visibility: hidden;
+  pointer-events: none;
+}
+.order-slip-auto .receipt {
+  width: 100%;
+  max-width: none;
+  padding: 3mm 4mm;
+  /* The slip reads its own paper length off this holder, so the holder keeps
+     the print typography: the screen's default leading is looser and would
+     print a longer sheet than the number says. */
+  font-family: "Noto Sans Khmer", Inter, system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #000;
+}
+@media print {
+  .order-slip-auto {
+    position: static;
+    width: auto;
+    visibility: visible;
+  }
+  /* When the slip prints from its off-screen holder, only that holder is laid
+     out: the app shell and any open preview modal behind it are ancestors of
+     the receipt, so the generic .receipt rules would keep them in the flow
+     and add blank pages. */
+  body:has(.order-slip-auto .receipt)
+    *:not(.order-slip-auto, .order-slip-auto *) {
+    display: none !important;
+  }
+  .order-slip-auto,
+  .order-slip-auto * {
+    visibility: visible;
+  }
+  /* The slip prints as one black column: the screen greys and the 11px notes
+     would fill in as sparse dots on a thermal head, so every glyph keeps
+     Noto Sans Khmer / Inter, pure black and at least 12px. The dashed rules are
+     blocks, so they need their backgrounds printed. */
+  .receipt.slip-sheet,
+  .receipt.slip-sheet * {
+    font-family: "Noto Sans Khmer", Inter, system-ui, sans-serif;
+    font-style: normal;
+    color: #000;
+    letter-spacing: 0;
+  }
+  .receipt.slip-sheet {
+    padding: 3mm 4mm;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+  .receipt.slip-sheet .slip-rule i {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .receipt.slip-sheet .slip-head b {
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .receipt.slip-sheet .slip-head span {
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .receipt.slip-sheet .slip-head small,
+  .receipt.slip-sheet .slip-foot,
+  .receipt.slip-sheet .receipt-thanks {
+    font-size: 12px;
+  }
+  .receipt.slip-sheet .slip-meta p,
+  .receipt.slip-sheet .slip-note,
+  .receipt.slip-sheet .slip-equiv {
+    font-size: 13px;
+  }
+  .receipt.slip-sheet .slip-note {
+    border-color: #000;
+  }
+  /* The item table keeps the original five columns, which now share the 72 mm
+     the two-column layout had, so it prints one step under the meta rows. */
+  .receipt.slip-sheet .slip-items,
+  .receipt.slip-sheet .slip-items small {
+    font-size: 12px;
+  }
+  .receipt.slip-sheet .slip-items thead th {
+    background: none;
+    font-weight: 700;
+  }
+  .receipt.slip-sheet .slip-items th,
+  .receipt.slip-sheet .slip-items td {
+    padding-top: 3px;
+    padding-bottom: 3px;
+    border-color: #000;
+  }
+  .receipt.slip-sheet .slip-total {
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .receipt.slip-sheet .slip-total b {
+    font-size: 18px;
+  }
+  .receipt.slip-sheet .slip-thanks {
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .receipt.slip-sheet .receipt-thanks {
+    margin-top: 4px;
+  }
+}
+
+/* ---------- Order slip (80 mm auto-print) ---------- */
+.slip-head {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  margin-bottom: 4px;
+  text-align: center;
+}
+.slip-head b {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+.slip-head span {
+  font-size: 14px;
+  font-weight: 700;
+}
+.slip-head small {
+  color: var(--muted);
+  font-size: 11px;
+}
+/* The rules are short blocks instead of a dashed border: the print agent
+   rasterizes the slip onto a canvas, and that bridge turns every border
+   solid, so a dashed CSS rule would print as one unbroken line. */
+.slip-rule {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  margin: 5px 0;
+}
+.slip-rule i {
+  flex: none;
+  width: 5px;
+  height: 2px;
+  background: #000;
+}
+.slip-rule.is-fine i {
+  width: 2px;
+  height: 1px;
+}
+.slip-meta p {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 2px;
+  font-size: 12px;
+}
+.slip-meta p > span {
+  flex: none;
+  color: #333;
+}
+.slip-meta p > b {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+  text-align: right;
+}
+.slip-items td {
+  padding: 4px 0;
+}
+/* The prep note belongs to the item above it, so it stays dark enough to read
+   as part of that line rather than as a second item. */
+.receipt td small.slip-item-note {
+  color: #333;
+  font-weight: 500;
+}
+.slip-note {
+  margin-top: 6px;
+  padding: 5px 7px;
+  border: 1px solid #555;
+  border-radius: 3px;
+  font-size: 12px;
+}
+.slip-note b {
+  font-weight: 700;
+}
+.slip-adjust {
+  margin-top: 5px;
+}
+.slip-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.slip-total b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.slip-equiv {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 1px;
+  color: #333;
+  font-size: 12px;
+}
+.slip-foot {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+.slip-thanks {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Register dialog */
+.register-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 10px;
+  padding: 8px 10px;
+  border: 1px solid #e3e3e3;
+  border-radius: 3px;
+  background: #f8f9fa;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .order-product-results,
+  .order-tickets {
+    grid-template-columns: 1fr;
+  }
+  .order-board-branch {
+    width: 100%;
+  }
+  .order-board-controls {
+    width: 100%;
+  }
+  .order-cancel-btn {
+    margin-left: 0;
+  }
+  .order-history-search {
+    flex-basis: 100%;
+  }
+  .order-totals {
+    width: 100%;
+  }
+}

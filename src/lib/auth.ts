@@ -4,6 +4,7 @@ import type { Row } from "@/data/types";
 import { readStored, useStored, writeStored } from "./store";
 import { hashLocalPassword } from "./pbkdf2";
 import { markSignedIn } from "./activity";
+import { notify } from "./toast";
 import {
   connectWorkspace,
   disconnectWorkspace,
@@ -80,12 +81,24 @@ export async function login(
       return apiResponse.status >= 500 ? "unavailable" : "invalid";
     }
     const { session } = await apiResponse.json();
-    await connectWorkspace(
-      session.username,
-      session.group.toLowerCase() === "owner",
-    );
     markSignedIn();
     writeStored(SESSION_KEY, NO_SESSION, session);
+    // Loading the workspace can take a while on a new device; let the login
+    // screen leave right away and show the loader until the data is ready.
+    void connectWorkspace(
+      session.username,
+      session.group.toLowerCase() === "owner",
+    ).catch(async () => {
+      disconnectWorkspace();
+      writeStored(SESSION_KEY, NO_SESSION, null);
+      await fetch("/api/backend/session", { method: "DELETE" }).catch(
+        () => undefined,
+      );
+      notify(
+        "Cannot load the shared database. Check the connection. / មិនអាចភ្ជាប់ទិន្នន័យបាន។ សូមពិនិត្យការតភ្ជាប់។",
+        "error",
+      );
+    });
     return "ok";
   } catch {
     return "unavailable";

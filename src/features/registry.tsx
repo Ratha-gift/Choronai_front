@@ -30,6 +30,7 @@ import { resources } from "./resources";
 import { ResourcePage } from "./resources/resource-page";
 import { TransfersPage } from "./transfers/transfers-page";
 import { NotificationsPage } from "./notifications/notifications-page";
+import { OnlineOrdersPage } from "./online-orders/online-orders-page";
 import { ShopSettingsPage } from "./settings/shop-settings-page";
 import { ChangeLogo } from "./settings/change-logo";
 import { POS_SECTIONS, SYSTEM_SECTIONS } from "./settings/definitions";
@@ -38,6 +39,7 @@ import { GroupPermissions } from "./settings/group-permissions";
 import { SettingsPage } from "./settings/settings-page";
 import { MobileAppSettingsPage } from "./settings/mobile-app-settings-page";
 import { ScaleSettingsPage } from "./settings/scale-settings-page";
+import { PrintAgentSettingsPage } from "./settings/print-agent-panel";
 import { ReturnForm } from "./transactions/return-form";
 import { TransactionForm } from "./transactions/transaction-form";
 import { UsersPage } from "./users/users-page";
@@ -67,6 +69,7 @@ const PAGES: Record<string, (params: string[]) => ReactNode> = {
   "sales/pos-sales/edit": ([id]) => (
     <TransactionForm key={id} kind="sale" recordId={id} />
   ),
+  "online-orders": () => <OnlineOrdersPage />,
   "inventory/stock-receive/edit": ([id]) => (
     <TransactionForm key={id} kind="stock-receive" recordId={id} />
   ),
@@ -96,6 +99,7 @@ const PAGES: Record<string, (params: string[]) => ReactNode> = {
   "settings/logo": () => <ChangeLogo />,
   "settings/mobile": () => <MobileAppSettingsPage />,
   "settings/scale": () => <ScaleSettingsPage />,
+  "settings/print-agent": () => <PrintAgentSettingsPage />,
   "settings/email-templates": () => <EmailTemplates />,
   "settings/group-permissions/edit": ([id]) => (
     <GroupPermissions key={id} groupId={id} />

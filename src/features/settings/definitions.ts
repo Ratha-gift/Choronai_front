@@ -226,6 +226,12 @@ export const SYSTEM_SECTIONS: SettingSection[] = [
     id: "sales",
     legend: ["Sales", "ការលក់"],
     fields: [
+      toggle(
+        "onlineOrdersEnabled",
+        "Online Orders",
+        "ការកម្មង់ Online",
+        "enable",
+      ),
       yesNo("overSelling", "Over Selling", "លក់លើសស្តុក", "yes"),
       f("referenceFormat", "Reference Format", "ទម្រង់លេខយោង", "year-month", {
         type: "select",
@@ -618,8 +624,8 @@ export const SCALE_SECTIONS: SettingSection[] = [
     ],
     fields: [
       toggle("scaleEnabled", "Scale labels", "Label ជញ្ជីង", "disable"),
-      f("barcodePrefix", "Barcode prefix", "បុព្វបទបារកូដ", "22"),
-      f("pluDigits", "PLU digits", "ខ្ទង់ PLU", "6", {
+      f("barcodePrefix", "Barcode prefix", "បុព្វបទបារកូដ", "20"),
+      f("pluDigits", "PLU digits", "ខ្ទង់ PLU", "5", {
         type: "select",
         options: opts("4", "5", "6"),
       }),

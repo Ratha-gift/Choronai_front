@@ -53,11 +53,14 @@ import {
   rielDue,
   toNumber,
 } from "@/lib/format";
+import { printElementViaAgent } from "@/lib/print-agent";
 import { useHydrated, useStored } from "@/lib/store";
+import { POS_LAUNCHER, useStandalone } from "@/lib/standalone";
 import { useSyncStatus } from "@/lib/sync";
 import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
+import { useOnlineOrdersEnabled } from "@/features/online-orders/settings";
 import { PaymentModal, type Payment } from "./payment-modal";
 import { branchReceipt } from "./branch-receipt";
 import { PinModal } from "./pin-modal";
@@ -97,8 +100,31 @@ type Panel =
 /** Remounts once stored data is available so defaults come from settings. */
 export function PosPage({ onExit }: { onExit?: () => void } = {}) {
   const hydrated = useHydrated();
+  const standalone = useStandalone();
   const { can } = usePermissions();
+  const onlineOrdersOn = useOnlineOrdersEnabled();
   const { l } = useLanguage();
+  if (hydrated && standalone)
+    return (
+      <section className="box no-access" role="alert">
+        <Icon name="lock" size={28} />
+        <h2>{l(["Open POS in normal Chrome", "បើក POS ក្នុង Chrome ធម្មតា"])}</h2>
+        <p>
+          {l([
+            "This Online Orders app window prints order slips automatically, so POS cannot show its print dialog here. Open POS in normal Chrome to print receipts normally.",
+            "វិនដូ Online Orders នេះបោះពុម្ពសន្លឹកកម្មង់ដោយស្វ័យប្រវត្តិ ដូច្នេះ POS មិនអាចបង្ហាញ print dialog នៅទីនេះបានទេ។ សូមបើក POS ក្នុង Chrome ធម្មតា ដើម្បីបោះពុម្ពវិក្កយបត្រធម្មតា។",
+          ])}
+        </p>
+        <a href={POS_LAUNCHER} className="btn btn-primary">
+          {l(["Open POS in normal Chrome", "បើក POS ក្នុង Chrome ធម្មតា"])}
+        </a>{" "}
+        {onlineOrdersOn && (
+          <Link href="/online-orders" className="btn">
+            {l(["Back to Online Orders", "ត្រឡប់ទៅ Online Orders"])}
+          </Link>
+        )}
+      </section>
+    );
   if (hydrated && !can("sales.pos"))
     return (
       <section className="box no-access" role="alert">
@@ -179,7 +205,7 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
   const scaleRule: ScaleRule = {
     enabled: scale.scaleEnabled === "enable",
     prefix: String(scale.barcodePrefix ?? ""),
-    pluDigits: Number(scale.pluDigits) || 6,
+    pluDigits: Number(scale.pluDigits) || 5,
     weightDigits: Number(scale.weightDigits) || 5,
     weightDecimals: Number(scale.weightDecimals) || 3,
   };
@@ -1110,9 +1136,15 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
                 const weighed = parseWeightBarcode(term, scaleRule);
                 if (weighed) {
                   event.preventDefault();
-                  const target = [...allowedProducts, ...matches].find(
-                    (product) => normalizePlu(product.pluCode) === weighed.plu,
-                  );
+                  // A label printed by the shop's scale must sell even when
+                  // the product is not listed in the Area catalog yet.
+                  const target =
+                    [...allowedProducts, ...matches].find(
+                      (product) => normalizePlu(product.pluCode) === weighed.plu,
+                    ) ??
+                    products.find(
+                      (product) => normalizePlu(product.pluCode) === weighed.plu,
+                    );
                   if (!target) {
                     notify(
                       l([
@@ -2251,6 +2283,7 @@ export function Receipt({
   phone,
   cashier,
   autoPrint = false,
+  usePrintAgent = false,
   vat,
   footer,
   returnedItems,
@@ -2287,6 +2320,8 @@ export function Receipt({
   cashier?: string;
   /** Print as soon as it opens (POS Settings → After Sale Page = Print). */
   autoPrint?: boolean;
+  /** Use the local print agent before falling back to the browser dialog. */
+  usePrintAgent?: boolean;
   vat?: string;
   /** The branch's own closing text, instead of the thank-you line. */
   footer?: string;
@@ -2308,19 +2343,35 @@ export function Receipt({
   ].join(", ");
   // Once printed (or the print dialog is closed) the receipt closes, so the
   // cashier is back at the POS without a second preview.
+  const receiptRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
+    let cancelled = false;
     const done = () => closeRef.current();
     window.addEventListener("afterprint", done);
     const timer = autoPrint
-      ? window.setTimeout(printWithFonts, 300)
+      ? window.setTimeout(() => {
+          if (usePrintAgent) {
+            const el = receiptRef.current;
+            void (el ? printElementViaAgent(el) : Promise.resolve(false)).then(
+              (ok) => {
+                if (cancelled) return;
+                if (ok) closeRef.current();
+                else printWithFonts();
+              },
+            );
+            return;
+          }
+          printWithFonts();
+        }, 300)
       : undefined;
     return () => {
+      cancelled = true;
       window.removeEventListener("afterprint", done);
       window.clearTimeout(timer);
     };
-  }, [autoPrint]);
+  }, [autoPrint, usePrintAgent]);
   const rawChange = Math.max(0, record.paid - record.grandTotal);
   const paidInFull = record.paid >= record.grandTotal;
   // Cash in riel goes by the 100 ៛ note: the server records what was handed
@@ -2378,7 +2429,7 @@ export function Receipt({
         </>
       }
     >
-      <div className="receipt print-area">
+      <div ref={receiptRef} className="receipt print-area">
         <div className="receipt-head">
           {SHOW_RECEIPT_LOGO && logo && <img src={logo} alt={siteName} />}
           <b>{siteName}</b>
