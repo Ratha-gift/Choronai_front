@@ -93,11 +93,13 @@ export function OrderSlip({
   onClose,
   autoPrint = false,
   silentPrintOnly = false,
+  onAgentPrintFailed,
 }: {
   order: OnlineOrder;
   onClose: () => void;
   autoPrint?: boolean;
   silentPrintOnly?: boolean;
+  onAgentPrintFailed?: (order: OnlineOrder) => void;
 }) {
   const { l, t } = useLanguage();
   const [system] = useSettings("system");
@@ -131,6 +133,10 @@ export function OrderSlip({
   useEffect(() => {
     closeRef.current = onClose;
   }, [onClose]);
+  const agentFailedRef = useRef(onAgentPrintFailed);
+  useEffect(() => {
+    agentFailedRef.current = onAgentPrintFailed;
+  }, [onAgentPrintFailed]);
   const print = useCallback(() => {
     printWithFonts();
   }, []);
@@ -147,16 +153,19 @@ export function OrderSlip({
             (ok) => {
               if (cancelled) return;
               if (ok) closeRef.current();
-              else if (silentPrintOnly) {
-                notify(
-                  l([
-                    "Print Agent failed to print this slip.",
-                    "Print Agent បោះពុម្ពសន្លឹកនេះមិនជោគជ័យទេ។",
-                  ]),
-                  "error",
-                );
-                closeRef.current();
-              } else printWithFonts();
+              else {
+                agentFailedRef.current?.(order);
+                if (silentPrintOnly) {
+                  notify(
+                    l([
+                      "Print Agent failed to print this slip.",
+                      "Print Agent បោះពុម្ពសន្លឹកនេះមិនជោគជ័យទេ។",
+                    ]),
+                    "error",
+                  );
+                  closeRef.current();
+                } else printWithFonts();
+              }
             },
           );
         }, 300)

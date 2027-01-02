@@ -239,6 +239,9 @@ export const claimOrderSlip = (id: string) =>
     `online-orders/${id}/slip-printed`,
   );
 
+export const releaseOrderSlip = (id: string) =>
+  post<OnlineOrder>(`online-orders/${id}/release-slip`);
+
 export const confirmOrderPayment = (id: string, body: ConfirmPaymentBody) =>
   post<{ order: OnlineOrder; sale: SaleRecord }>(
     `online-orders/${id}/confirm-payment`,

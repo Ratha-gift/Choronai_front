@@ -9,7 +9,13 @@ import { useSession } from "@/lib/auth";
 import { checkPrintAgent } from "@/lib/print-agent";
 import { useStored } from "@/lib/store";
 import { notify } from "@/lib/toast";
-import { ApiError, claimOrderSlip, fetchFeed, type OnlineOrder } from "./api";
+import {
+  ApiError,
+  claimOrderSlip,
+  fetchFeed,
+  releaseOrderSlip,
+  type OnlineOrder,
+} from "./api";
 import { OrderSlip } from "./order-slip";
 import { useOnlineOrdersEnabled } from "./settings";
 
@@ -17,6 +23,7 @@ const POLL_MS = 5000;
 const BOARD_KEY = "choronai-online-board-branch-v1";
 const SOUND_KEY = "choronai-online-orders-sound-v1";
 const AGENT_WARN_MS = 60000;
+const PRINT_RETRY_MS = 30000;
 
 export function OnlineOrderWatcher() {
   const pathname = usePathname();
@@ -45,6 +52,7 @@ export function OnlineOrderWatcher() {
   const audioRef = useRef<AudioContext | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   const lastAgentWarnRef = useRef(0);
+  const failedUntilRef = useRef<Map<string, number>>(new Map());
   const [audioReady, setAudioReady] = useState(false);
 
   // Same branch resolution as the Branch Board, so a slip only ever prints on
@@ -201,6 +209,11 @@ export function OnlineOrderWatcher() {
     [l, warehouseId],
   );
 
+  const handleAgentPrintFailed = useCallback((order: OnlineOrder) => {
+    failedUntilRef.current.set(order.id, Date.now() + PRINT_RETRY_MS);
+    void releaseOrderSlip(order.id).catch(() => undefined);
+  }, []);
+
   const poll = useCallback(async () => {
     if (!warehouseId) return;
     const seq = ++pollSeqRef.current;
@@ -209,6 +222,9 @@ export function OnlineOrderWatcher() {
       if (seq !== pollSeqRef.current) return;
       const orders = Array.isArray(response.orders) ? response.orders : [];
       const ids = new Set(orders.map((order) => order.id));
+      for (const id of Array.from(failedUntilRef.current.keys())) {
+        if (!ids.has(id)) failedUntilRef.current.delete(id);
+      }
       const known = knownRef.current;
       if (!known || known.warehouseId !== warehouseId) {
         knownRef.current = { warehouseId, ids };
@@ -221,8 +237,12 @@ export function OnlineOrderWatcher() {
         }
       }
 
+      const now = Date.now();
       const pending = orders.filter(
-        (order) => !order.slipPrintedAt && !inFlightRef.current.has(order.id),
+        (order) =>
+          !order.slipPrintedAt &&
+          !inFlightRef.current.has(order.id) &&
+          (failedUntilRef.current.get(order.id) ?? 0) <= now,
       );
       if (pending.length) {
         if (!(await checkPrintAgent())) {
@@ -287,6 +307,7 @@ export function OnlineOrderWatcher() {
       order={queue[0]}
       autoPrint
       silentPrintOnly
+      onAgentPrintFailed={handleAgentPrintFailed}
       onClose={() =>
         setQueueState((old) =>
           old && old.warehouseId === warehouseId
