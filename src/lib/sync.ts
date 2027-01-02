@@ -543,7 +543,7 @@ async function catchUp(): Promise<boolean> {
     markReachable();
     let remote: RemoteAnswer;
     try {
-      remote = (await response.json()) as RemoteAnswer;
+      remote = (await readWorkspaceJson(response)) as RemoteAnswer;
     } catch {
       failures = 0;
       emit(
@@ -575,7 +575,8 @@ async function catchUp(): Promise<boolean> {
       since,
       remote,
     });
-    if (!remote.more) {
+    const current = Math.max(remote.revision, workspaceCurrent(response));
+    if (!remote.more && current <= appliedRevision) {
       scheduleCacheSave();
       return true;
     }
@@ -917,9 +918,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
   }
   markReachable();
   let remote = await readWorkspaceJson(response);
-  const currentHeader = Number(
-    response.headers?.get?.("x-workspace-current") ?? 0,
-  );
+  const currentHeader = workspaceCurrent(response);
   let restored = !!cached;
   backend = String(remote.backend ?? backend ?? "");
   markLaravelMode(backend === "laravel");
@@ -953,6 +952,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
     ).json();
   }
   let continueFailed = false;
+  let continuedCurrent = 0;
   const continueSince = async (since: number): Promise<RemoteAnswer | null> => {
     let response: Response;
     try {
@@ -979,6 +979,7 @@ export async function connectWorkspace(user: string, owner: boolean) {
       return null;
     }
     markReachable();
+    continuedCurrent = Math.max(continuedCurrent, workspaceCurrent(response));
     let answer: RemoteAnswer | null = null;
     try {
       answer = await readWorkspaceJson(response);
@@ -1058,6 +1059,17 @@ export async function connectWorkspace(user: string, owner: boolean) {
           workspaceScope = next.scope;
         answer = next;
       }
+      if (!continueFailed) {
+        const current = Math.max(
+          appliedRevision,
+          currentHeader,
+          continuedCurrent,
+        );
+        if (current > appliedRevision && !(await catchUp())) {
+          persist();
+          return;
+        }
+      }
     }
   } else {
     if (typeof remote.scope === "string") workspaceScope = remote.scope;
@@ -1089,6 +1101,10 @@ export async function connectWorkspace(user: string, owner: boolean) {
     syncing = false;
     setReady(true);
   }
+}
+function workspaceCurrent(response: Response): number {
+  const value = Number(response.headers?.get?.("x-workspace-current") ?? 0);
+  return Number.isFinite(value) ? value : 0;
 }
 /** Unpacks a workspace snapshot even if a proxy compressed it a second time. */
 async function readWorkspaceJson(response: Response): Promise<RemoteAnswer> {
@@ -1175,7 +1191,7 @@ export async function refreshWorkspace() {
       markReachable();
       let remote: RemoteAnswer;
       try {
-        remote = (await response.json()) as RemoteAnswer;
+        remote = (await readWorkspaceJson(response)) as RemoteAnswer;
       } catch {
         failures = 0;
         emit(
@@ -1206,7 +1222,8 @@ export async function refreshWorkspace() {
         since,
         remote,
       });
-      if (!remote.more) break;
+      const current = Math.max(remote.revision, workspaceCurrent(response));
+      if (!remote.more && current <= appliedRevision) break;
       if (busy || queue.length || Object.keys(draft).length) break;
     }
     if (reconnectTimer) {
