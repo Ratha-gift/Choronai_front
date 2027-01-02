@@ -431,16 +431,40 @@ export function BranchBoard({
   const payingRef = useRef(false);
   const [paying, setPaying] = useState(false);
 
+  const mismatch = (warehouse?: string | null) =>
+    notify(
+      l([
+        `You have an open register at ${warehouse || "another branch"}. Close it in POS before taking payment for this branch.`,
+        `អ្នកមានបញ្ជរបើកនៅ ${warehouse || "សាខាផ្សេង"}។ សូមបិទវានៅ POS មុននឹងទទួលប្រាក់សម្រាប់សាខានេះ។`,
+      ]),
+      "error",
+    );
+
+  /** Re-checks the register after a refused payment (it may be closed in POS meanwhile). */
+  const recheckRegister = async (order: OnlineOrder) => {
+    try {
+      const current = await getCurrentRegister();
+      const register = current.register;
+      if (!register) {
+        setQuickRegister(order);
+        return;
+      }
+      if (String(register.warehouseId) !== String(order.warehouseId)) {
+        const name =
+          register.warehouse ||
+          warehouses.find(
+            (row) => String(row.id) === String(register.warehouseId),
+          )?.name ||
+          "";
+        mismatch(name ? String(name) : null);
+      }
+    } catch {
+      // The original refusal message stands when the check cannot reach the server.
+    }
+  };
+
   const startPayment = async (order: OnlineOrder) => {
     if (!canTakePayment || checkingPay || payingRef.current) return;
-    const mismatch = (warehouse?: string | null) =>
-      notify(
-        l([
-          `You have an open register at ${warehouse || "another branch"}. Close it in POS before taking payment for this branch.`,
-          `អ្នកមានបញ្ជរបើកនៅ ${warehouse || "សាខាផ្សេង"}។ សូមបិទវានៅ POS មុននឹងទទួលប្រាក់សម្រាប់សាខានេះ។`,
-        ]),
-        "error",
-      );
     setCheckingPay(order.id);
     try {
       const current = await getCurrentRegister();
@@ -549,6 +573,8 @@ export function BranchBoard({
       ) {
         setPayOrder(null);
         void poll({ silent: true });
+        // The register may have been closed in POS while this payment was open.
+        if (error.status === 409) await recheckRegister(order);
       }
     } finally {
       payingRef.current = false;
