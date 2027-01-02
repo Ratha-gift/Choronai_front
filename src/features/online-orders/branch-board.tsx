@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { useCollection } from "@/data/collections";
+import { putServerRows, useCollection } from "@/data/collections";
 import type { Payment as DataPayment, LineItem, Row } from "@/data/types";
 import { branchReceipt } from "@/features/pos/branch-receipt";
 import { PaymentModal, type Payment } from "@/features/pos/payment-modal";
@@ -1195,11 +1195,14 @@ function QuickRegisterModal({
     savingRef.current = true;
     setSaving(true);
     try {
-      await openRegister({
+      const created = await openRegister({
         warehouseId: order.warehouseId,
         cashInHand: total,
         openNote: note.trim() || undefined,
       });
+      // POS reads the local registers collection; without this the till still
+      // asks to open a register and its save is refused as a second open one.
+      putServerRows("registers", [created as Row]);
       notify(l(["Register opened", "បានបើកបញ្ជរ"]));
       onOpened();
     } catch (error) {

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback } from "react";
 import { makeId } from "@/lib/format";
-import { readStored, useStored, writeStored } from "@/lib/store";
+import { applyRemotePatch, readStored, useStored, writeStored } from "@/lib/store";
 import { SEED } from "./seed";
 import type { Row } from "./types";
 
@@ -21,6 +21,11 @@ export function addRow(name: CollectionName, row: Omit<Row, "id">) {
   const record = { ...row, id: makeId() } as Row;
   setRows(name, (rows) => [record, ...rows]);
   return record;
+}
+
+/** Rows the server already saved (e.g. a register opened by an API call), merged locally without queuing a write. */
+export function putServerRows(name: CollectionName, rows: Row[]) {
+  applyRemotePatch({ [keyOf(name)]: rows }, {}, {});
 }
 
 export function useCollection<T extends Row = Row>(name: CollectionName) {

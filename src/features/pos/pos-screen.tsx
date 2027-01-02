@@ -12,7 +12,7 @@ import { UserMenu } from "@/components/layout/user-menu";
 import { confirmAction } from "@/components/ui/confirm";
 import { Modal } from "@/components/ui/modal";
 import { Select, NativeSelect } from "@/components/ui/select";
-import { addRow, getRows, setRows, useCollection } from "@/data/collections";
+import { addRow, getRows, putServerRows, setRows, useCollection } from "@/data/collections";
 import { warehouseOfBranch } from "@/features/settings/branches";
 import { allowedProductIdsForWarehouse, areaForWarehouse } from "@/features/settings/branch-tree";
 import type { LineItem, Row, Transaction } from "@/data/types";
@@ -61,6 +61,7 @@ import { hashPin } from "@/lib/pin";
 import { notify } from "@/lib/toast";
 import { usePermissions } from "@/features/settings/permissions";
 import { useOnlineOrdersEnabled } from "@/features/online-orders/settings";
+import { getCurrentRegister } from "@/features/online-orders/api";
 import { PaymentModal, type Payment } from "./payment-modal";
 import { branchReceipt } from "./branch-receipt";
 import { PinModal } from "./pin-modal";
@@ -285,6 +286,30 @@ function PosScreen({ onExit }: { onExit?: () => void }) {
   useEffect(() => {
     if (register?.warehouse) setWarehouse(register.warehouse);
   }, [register?.id, register?.warehouse]);
+  // A register opened from Online Orders or another tab may not be in this
+  // tab's cached registers yet; adopt the server's open register instead of
+  // asking for a second one (the server refuses that with 409).
+  const registerCheckedRef = useRef("");
+  useEffect(() => {
+    if (!hydrated || !session?.username || register || leaving || offline) return;
+    const username = session.username;
+    if (registerCheckedRef.current === username) return;
+    let cancelled = false;
+    void getCurrentRegister()
+      .then((current) => {
+        if (cancelled) return;
+        registerCheckedRef.current = username;
+        if (current.register) {
+          putServerRows("registers", [current.register as Row]);
+        }
+      })
+      .catch(() => {
+        // Unreachable: the POS keeps its normal open-register flow.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, session?.username, register, leaving, offline]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   // Page of the product grid (products come from the database, page by page).
   const [page, setPage] = useState(0);
