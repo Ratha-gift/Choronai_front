@@ -58,7 +58,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       delta: true,
       since: 10,
       data: {
-        "choronai-sales-v1": [{ id: "sale-new", reference: "New" }],
+        "choronai-sales-v1": [
+          { id: "sale-new", reference: "New", online: false },
+        ],
       },
       removed: {},
       full: {},
@@ -72,7 +74,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         revision: 10,
         scope: "scope-a",
         data: {
-          "choronai-sales-v1": [{ id: "sale-old", reference: "Old" }],
+          "choronai-sales-v1": [
+            { id: "sale-old", reference: "Old", online: false },
+          ],
           "choronai-branches-v1": [{ id: "branch-1", name: "Central" }],
           "choronai-customers-v1": [{ id: "c-1", name: "Sokha" }],
         },

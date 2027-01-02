@@ -94,4 +94,6 @@ export type Transaction = Row & {
   /** POS sales a manager should look at (stock below zero, expired batch, …). */
   needsReview?: boolean;
   reviewReason?: string;
+  /** True when the sale was created by Online Orders → Confirm Payment. */
+  online?: boolean;
 };

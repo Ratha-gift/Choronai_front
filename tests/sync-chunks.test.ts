@@ -45,7 +45,7 @@ const delta = (since: number, revision: number, sale: string, more = false) =>
     delta: true,
     since,
     ...(more ? { more: true } : {}),
-    data: { "choronai-sales-v1": [{ id: sale }] },
+    data: { "choronai-sales-v1": [{ id: sale, online: false }] },
     removed: {},
     full: {},
   });
@@ -62,7 +62,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
           revision: 10,
           scope: "scope-a",
           data: {
-            "choronai-sales-v1": [{ id: "sale-old" }],
+            "choronai-sales-v1": [{ id: "sale-old", online: false }],
             "choronai-branches-v1": [{ id: "branch-1", name: "Central" }],
           },
         },

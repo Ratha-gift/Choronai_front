@@ -871,16 +871,20 @@ export async function connectWorkspace(user: string, owner: boolean) {
     replayPending();
     lastCacheSaveAt = Date.now();
   }
+  // Sale rows gained `online` (Online Orders sale vs POS sale). A cache saved
+  // before that cannot be fixed by deltas - its old sales would still look
+  // like POS sales - so replace it with a fresh snapshot once.
+  const refreshSnapshot = !!cached && cachedSalesMissOnline(cached.data);
   let response: Response;
   try {
     // With a saved snapshot, only rows changed after its revision travel.
     // Without one, "no-cache" still lets the browser reuse a private snapshot
     // when the server's revision/scope ETag matches (304).
     response = await timedFetch(
-      cached
+      cached && !refreshSnapshot
         ? `/api/workspace?since=${cached.revision}`
         : "/api/workspace?stale=1",
-      { cache: cached ? "no-store" : "no-cache" },
+      { cache: cached && !refreshSnapshot ? "no-store" : "no-cache" },
     );
   } catch (error) {
     // A previously authenticated device may keep working offline. The server
@@ -1105,6 +1109,20 @@ export async function connectWorkspace(user: string, owner: boolean) {
 function workspaceCurrent(response: Response): number {
   const value = Number(response.headers?.get?.("x-workspace-current") ?? 0);
   return Number.isFinite(value) ? value : 0;
+}
+/** True when a cached snapshot holds sale rows from before the `online` flag. */
+function cachedSalesMissOnline(data: Record<string, unknown>): boolean {
+  const sales = data["choronai-sales-v1"];
+  return (
+    Array.isArray(sales) &&
+    sales.some(
+      (row) =>
+        !!row &&
+        typeof row === "object" &&
+        "id" in row &&
+        !("online" in row),
+    )
+  );
 }
 /** Unpacks a workspace snapshot even if a proxy compressed it a second time. */
 async function readWorkspaceJson(response: Response): Promise<RemoteAnswer> {

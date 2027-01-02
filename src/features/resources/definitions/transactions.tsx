@@ -250,6 +250,10 @@ const paymentStatus = col(
   "ស្ថានភាពទូទាត់",
   "status",
 );
+/** POS sale or Online Orders sale; its "status" type gives the footer dropdown filter. */
+const saleType = col("online", "Sale Type", "ប្រភេទការលក់", "status", {
+  value: (row) => (row.online ? "Online" : "POS"),
+});
 const status = col("status", "Status", "ស្ថានភាព", "status");
 const sortByDate = { key: "date", desc: true };
 
@@ -434,6 +438,7 @@ export const transactionResources: ResourceDef[] = [
     columns: [
       date,
       reference,
+      saleType,
       col("branch", "Branch", "សាខា"),
       col("warehouse", "Warehouse", "ឃ្លាំង"),
       col("customer", "Customer", "អតិថិជន"),

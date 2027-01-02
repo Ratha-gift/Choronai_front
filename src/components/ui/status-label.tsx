@@ -17,6 +17,7 @@ const COLORS: Record<string, string> = {
   rejected: "danger",
   addition: "success",
   subtraction: "danger",
+  online: "info",
 };
 
 export function StatusLabel({ status }: { status: unknown }) {
