@@ -1,4 +1,5 @@
 "use client";
+import { useCallback } from "react";
 import { useStored } from "@/lib/store";
 import { en } from "./locales/en";
 import { km } from "./locales/km";
@@ -18,10 +19,16 @@ export function useLanguage() {
     "choronai-language",
     DEFAULT_LANGUAGE,
   );
+  // Effects keep `l` in their dependency arrays; a fresh function per render
+  // re-runs polling and auto-print on every render (poll loops, duplicate slips).
+  const l = useCallback(
+    (label: Label) => pick(label, language),
+    [language],
+  );
   return {
     language,
     setLanguage,
     t: copy[language],
-    l: (label: Label) => pick(label, language),
+    l,
   };
 }
